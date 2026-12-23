@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>BotArena — sealed-bid duel arena</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #0b0c10; color: #e8e8ea; margin: 0; }
+  .shell { max-width: 960px; margin: 0 auto; padding: 16px; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+  h1 { font-size: 1.3rem; margin: 0; letter-spacing: 0.08em; text-transform: uppercase; }
+  .tag { font-size: 0.72rem; padding: 2px 8px; border: 1px solid #374151; border-radius: 6px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.05em; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .panel { border: 1px solid #1f2937; border-radius: 10px; padding: 12px; background: #111827; }
+  .panel h2 { margin: 0 0 8px 0; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.05em; color: #9ca3af; }
+  .seat { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .seat .chip { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; flex-shrink: 0; }
+  .red .chip { background: #ef4444; box-shadow: 0 0 14px #ef4444; }
+  .blue .chip { background: #3b82f6; box-shadow: 0 0 14px #3b82f6; }
+  .seat .name { font-weight: 700; }
+  .meta { display: flex; gap: 10px; font-size: 0.8rem; color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-bottom: 6px; }
+  .orders { max-height: 250px; overflow: auto; border: 1px solid #1f2937; border-radius: 8px; padding: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
+  .order { padding: 3px 6px; border-bottom: 1px solid #1f2937; display: grid; grid-template-columns: 38px 64px 64px 72px 1fr; gap: 5px; align-items: center; }
+  .order.won-a { background: rgba(239,68,68,0.10); border-left: 3px solid #ef4444; }
+  .order.won-b { background: rgba(59,130,246,0.10); border-left: 3px solid #3b82f6; }
+  .order.none { opacity: 0.5; border-left: 3px solid #6b7280; }
+  .bid { font-weight: 800; }
+  .cap { color: #9ca3af; }
+  .result { margin-top: 8px; padding: 10px; border-radius: 8px; font-weight: 800; text-align: center; }
+  .result.a { background: rgba(239,68,68,0.16); border: 1px solid #ef4444; color: #fca5a5; }
+  .result.b { background: rgba(59,130,246,0.16); border: 1px solid #3b82f6; color: #93c5fd; }
+  .result.tie { background: rgba(156,163,175,0.16); border: 1px solid #6b7280; color: #cbd5e1; }
+  .leaderboard { margin-top: 10px; border: 1px solid #1f2937; border-radius: 8px; padding: 8px; }
+  .leaderboard table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+  .leaderboard th, .leaderboard td { padding: 3px 6px; text-align: left; border-bottom: 1px solid #1f2937; }
+  .leaderboard th { color: #9ca3af; }
+  .muted { color: #6b7280; font-size: 0.8rem; }
+  .row { margin-top: 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  label { font-size: 0.8rem; color: #9ca3af; }
+  input { background: #0b0c10; border: 1px solid #374151; color: #e8e8ea; padding: 4px 8px; border-radius: 4px; width: 76px; }
+  button { background: #111827; border: 1px solid #374151; color: #e8e8ea; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+  button:hover { border-color: #6b7280; }
+  button.primary { background: #3b82f6; border-color: #3b82f6; }
+  button.primary:hover { background: #2563eb; }
+  button.secondary { background: #1f2937; border-color: #374151; }
+  .controls { display: flex; gap: 6px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+  .cover-body { display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 40px; }
+  .cover-body .big { font-size: 2rem; font-weight: 800; letter-spacing: 0.1em; }
+  .cover-body .sub { color: #9ca3af; font-size: 0.9rem; max-width: 600px; text-align: center; line-height: 1.5; }
+  .hide { display: none !important; }
+</style>
+<div class="shell">
+  <header>
+    <h1>BotArena</h1>
+    <span class="tag">sealed-bid duel</span>
+    <span class="tag">deterministic</span>
+    <span class="tag">replayable</span>
+  </header>
+
+  <div id="cover" class="cover-body">
+    <div class="big">BOTARENA</div>
+    <div class="sub">Two bots bid sealed on every order. The higher bid wins the order and pays it from 24 capacity units. Ties go to Seat A (Red). An order nobody bids on goes to nobody. Run the same seed twice and the log is identical.</div>
+    <div class="row">
+      <label>Seed</label>
+      <input id="coverSeed" value="1">
+      <button class="primary" id="btnNew">New duel</button>
+    </div>
+    <div class="muted">Open ?shot=cover&seed=N for a cover render, ?shot=duel&seed=N for mid-duel, ?shot=result&seed=N for the final board.</div>
+  </div>
+
+  <div id="arena" class="hide">
+    <div class="meta"><span id="metaSeed">seed: —</span> <span id="metaPlay">playing: 1/2</span> <span id="metaOrder">order: —</span></div>
+    <div class="grid">
+      <div class="panel red">
+        <h2>Seat A — Red</h2>
+        <div class="seat"><div class="chip"></div><div class="name" id="nameA">Red</div></div>
+        <div class="meta"><span id="capA">capacity: 24</span> <span id="scoreA">score: 0</span></div>
+      </div>
+      <div class="panel blue">
+        <h2>Seat B — Blue</h2>
+        <div class="seat"><div class="chip"></div><div class="name" id="nameB">Blue</div></div>
+        <div class="meta"><span id="capB">capacity: 24</span> <span id="scoreB">score: 0</span></div>
+      </div>
+    </div>
+    <div class="orders" id="orders"></div>
+    <div class="result hide" id="result"></div>
+    <div class="controls">
+      <button id="btnNext">Next order</button>
+      <button id="btnAuto">Auto-play</button>
+      <button class="secondary" id="btnReplay">New seed</button>
+    </div>
+    <div class="leaderboard">
+      <h2 style="margin:0 0 6px 0;font-size:0.82rem;text-transform:uppercase;letter-spacing:0.05em;color:#9ca3af;">Leaderboard (best score per seed)</h2>
+      <table id="lbTable"><thead><tr><th>Seed</th><th>Red</th><th>Blue</th><th>Winner</th></tr></thead><tbody></tbody></table>
+    </div>
+  </div>
+</div>
+<script>
+// ---------------- deterministic PRNG (mulberry32) ----------------
+function createSeed(seed){
+  let s = seed >>> 0;
+  if (s === 0) s = 0x9e3779b9;
+  return function next(){
+    s = (s + 0x6d2b79f5) | 0;
+    let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function randInt(rng, n){ return Math.floor(rng() * n); }
+
+// ---------------- sealed-bid duel rules ----------------
+// Two seats, 24 capacity each per playing. N orders. Each order has a value and a cost.
+// Both seats submit a sealed bid (clamped to remaining capacity). Higher bid wins the order,
+// gains its value as score and pays the bid from capacity. Tie -> Seat A. Both bid 0 -> nobody.
+// Two playings of one order sequence per seed; combined score decides the duel.
+const ORDERS_PER_PLAYING = 10;
+const CAPACITY = 24;
+
+function generateOrders(rng, count){
+  const orders = [];
+  for (let i = 0; i < count; i += 1){
+    orders.push({ id: i + 1, value: 2 + randInt(rng, 11), cost: 1 + randInt(rng, 6) });
+  }
+  return orders;
+}
+
+function autopilotBid(order, capacity, rng){
+  const want = Math.floor(order.value * 0.55 + randInt(rng, 4));
+  return Math.min(Math.max(want | 0, 0), capacity);
+}
+
+function resolve(order, bidA, bidB, capA, capB){
+  const a = Math.min(Math.max(bidA | 0, 0), capA);
+  const b = Math.min(Math.max(bidB | 0, 0), capB);
+  let winner = null; let paidA = 0; let paidB = 0;
+  if (a > 0 || b > 0){
+    if (a >= b){ winner = 'A'; paidA = a; } else { winner = 'B'; paidB = b; }
+  }
+  return { order, bidA: a, bidB: b, winner, paidA, paidB };
+}
+
+function runPlaying(orders, rng){
+  let capA = CAPACITY, capB = CAPACITY, scoreA = 0, scoreB = 0;
+  const log = [];
+  for (const order of orders){
+    const bidA = autopilotBid(order, capA, rng);
+    const bidB = autopilotBid(order, capB, rng);
+    const r = resolve(order, bidA, bidB, capA, capB);
+    capA -= r.paidA; capB -= r.paidB;
+    if (r.winner === 'A') scoreA += order.value;
+    else if (r.winner === 'B') scoreB += order.value;
+    log.push({ order, bidA: r.bidA, bidB: r.bidB, winner: r.winner, paidA: r.paidA, paidB: r.paidB });
+  }
+  return { capA, capB, scoreA, scoreB, log };
+}
+
+function runDuel(seed){
+  const orders = generateOrders(createSeed(seed * 2654435761), ORDERS_PER_PLAYING);
+  const p1 = runPlaying(orders, createSeed(seed * 2654435761 + 1));
+  const p2 = runPlaying(orders, createSeed(seed * 2654435761 + 2));
+  const totalA = p1.scoreA + p2.scoreA;
+  const totalB = p1.scoreB + p2.scoreB;
+  let winner = totalA > totalB ? 'A' : totalB > totalA ? 'B' : null;
+  return { seed, orders, p1, p2, totalA, totalB, winner };
+}
+
+// ---------------- persistence (leaderboard) ----------------
+function readBoard(){
+  try{ return JSON.parse(localStorage.getItem('botarena:board') || '[]'); } catch{ return []; }
+}
+function writeBoard(board){ try{ localStorage.setItem('botarena:board', JSON.stringify(board.slice(0, 50))); } catch{} }
+function addResult(seed, totalA, totalB, winner){
+  const board = readBoard();
+  board.unshift({ seed, totalA, totalB, winner, at: Date.now() });
+  const seen = new Set(); const out = [];
+  for (const r of board){ const k = String(r.seed); if (seen.has(k)) continue; seen.add(k); out.push(r); }
+  writeBoard(out.slice(0, 50));
+}
+
+// ---------------- rendering ----------------
+const params = new URLSearchParams(window.location.search);
+const shot = params.get('shot');
+const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
+const seed = Number.isInteger(seedParam) ? seedParam : 1;
+const $ = (id) => document.getElementById(id);
+const ordersEl = $('orders');
+const resultEl = $('result');
+const lbBody = $('lbTable').querySelector('tbody');
+
+function renderBoard(){
+  const board = readBoard().slice(0, 10);
+  lbBody.innerHTML = board.map(r => `<tr><td>${r.seed}</td><td>${r.totalA}</td><td>${r.totalB}</td><td>${r.winner === 'A' ? 'Red' : r.winner === 'B' ? 'Blue' : '—'}</td></tr>`).join('');
+}
+
+function orderRow(idx, r){
+  const wonA = r.winner === 'A'; const wonB = r.winner === 'B';
+  const cls = wonA ? 'won-a' : wonB ? 'won-b' : 'none';
+  const who = wonA ? 'Red' : wonB ? 'Blue' : 'nobody';
+  return `<div class="order ${cls}">
+    <div>#${r.order.id}</div>
+    <div class="muted">v${r.order.value} c${r.order.cost}</div>
+    <div class="bid ${wonA?'won-a':wonB?'won-b':''}">${r.bidA}</div>
+    <div class="bid ${wonB?'won-b':wonA?'won-a':''}">${r.bidB}</div>
+    <div class="cap">${who}</div>
+  </div>`;
+}
+
+let duel = null; let playingIdx = 0; let orderIdx = 0; let stage = 'cover';
+
+function stageCover(){
+  stage = 'cover'; $('cover').classList.remove('hide'); $('arena').classList.add('hide');
+  $('coverSeed').value = String(seed);
+}
+
+function stageDuel(){
+  stage = 'duel'; $('cover').classList.add('hide'); $('arena').classList.remove('hide');
+  duel = runDuel(seed);
+  $('metaSeed').textContent = `seed: ${duel.seed}`;
+  addResult(duel.seed, duel.totalA, duel.totalB, duel.winner);
+  renderBoard();
+  playingIdx = 0; orderIdx = 0;
+  $('metaPlay').textContent = `playing: 1/2`;
+  renderOrder(duel.p1.log[0], 1);
+  resultEl.classList.add('hide');
+}
+
+function renderOrder(r, playing){
+  $('metaOrder').textContent = `order: ${r.order.id}`;
+  ordersEl.innerHTML = r.log.slice(0, r.log.length).length > 0 ? r.log.map((x, i) => orderRow(i + 1, x)).join('') : '';
+  ordersEl.scrollTop = ordersEl.scrollHeight;
+  const p = playing === 1 ? duel.p1 : duel.p2;
+  $('capA').textContent = `capacity: ${playing === 1 ? duel.p1.capA : p.capA}`;
+  $('scoreA').textContent = `score: ${playing === 1 ? duel.p1.scoreA : p.scoreA}`;
+  $('capB').textContent = `capacity: ${playing === 1 ? duel.p1.capB : p.capB}`;
+  $('scoreB').textContent = `score: ${playing === 1 ? duel.p1.scoreB : p.scoreB}`;
+  const wonA = r.winner === 'A'; const wonB = r.winner === 'B';
+  if (wonA || wonB){
+    resultEl.classList.remove('hide');
+    resultEl.className = 'result ' + (wonA ? 'a' : 'b');
+    resultEl.textContent = (wonA ? 'Seat A (Red) wins order #' + r.order.id : 'Seat B (Blue) wins order #' + r.order.id);
+  } else {
+    resultEl.classList.remove('hide');
+    resultEl.className = 'result tie';
+    resultEl.textContent = 'Order #' + r.order.id + ' goes to nobody (no valid bid).';
+  }
+}
+
+function showFinal(){
+  stage = 'final';
+  const w = duel.winner === 'A' ? 'Seat A (Red)' : duel.winner === 'B' ? 'Seat B (Blue)' : 'Draw';
+  resultEl.classList.remove('hide');
+  resultEl.className = 'result ' + (duel.winner === 'A' ? 'a' : duel.winner === 'B' ? 'b' : 'tie');
+  resultEl.textContent = `Duel over — ${w} (${duel.totalA} vs ${duel.totalB}).`;
+  $('metaOrder').textContent = 'order: —';
+  ordersEl.innerHTML = [...duel.p1.log, ...duel.p2.log].map((x, i) => orderRow(i + 1, x)).join('');
+  ordersEl.scrollTop = ordersEl.scrollHeight;
+}
+
+function nextOrder(){
+  if (stage === 'final'){ stageDuel(); return; }
+  const p = playingIdx === 0 ? duel.p1 : duel.p2;
+  if (orderIdx < p.log.length - 1){ orderIdx += 1; renderOrder(p.log[orderIdx], playingIdx + 1); }
+  else if (playingIdx === 0){ playingIdx = 1; orderIdx = 0; $('metaPlay').textContent = 'playing: 2/2'; renderOrder(duel.p2.log[0], 2); }
+  else { showFinal(); }
+}
+
+function autoPlay(){
+  const step = () => {
+    if (stage === 'final') return;
+    const p = playingIdx === 0 ? duel.p1 : duel.p2;
+    if (orderIdx < p.log.length - 1){ orderIdx += 1; renderOrder(p.log[orderIdx], playingIdx + 1); requestAnimationFrame(step); }
+    else if (playingIdx === 0){ playingIdx = 1; orderIdx = 0; $('metaPlay').textContent = 'playing: 2/2'; renderOrder(duel.p2.log[0], 2); requestAnimationFrame(step); }
+    else { showFinal(); }
+  };
+  requestAnimationFrame(step);
+}
+
+$('btnNew').onclick = () => { const s = Number.parseInt($('coverSeed').value || '1', 10); if (Number.isInteger(s)){ stage = 'cover'; duel = null; stageDuel(); } };
+$('btnNext').onclick = nextOrder;
+$('btnAuto').onclick = autoPlay;
+$('btnReplay').onclick = () => { stageDuel(); };
+
+if (shot === 'cover'){ stageCover(); window.__shotReady = true; }
+else if (shot === 'duel'){ stageDuel(); orderIdx = 4; renderOrder(duel.p1.log[4], 1); window.__shotReady = true; }
+else if (shot === 'result'){ stageDuel(); showFinal(); window.__shotReady = true; }
+else { stageCover(); }
+renderBoard();
+</script>
