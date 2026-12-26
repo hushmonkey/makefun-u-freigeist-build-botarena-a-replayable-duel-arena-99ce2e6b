@@ -16,11 +16,11 @@
 - Every 30-order sequence is played **twice with seats swapped** (both bots reset to 24 capacity each playing). Highest combined total wins; equal totals are a draw.
 
 ## Screens
-1. **Arena (Live Duel)**: Choose Bot 1, Bot 2, and a seed; watch Play/Pause/Step/Scrub playback with sealed-bid comparison ruler, capacity pips, running profit trajectory SVG, recent order ledger, seed, and canonical duel-log hash.
-2. **Replay**: Reopen any duel from its seed and step order by order across Game 1 and Game 2 (swapped seats), with large seed & duel-log hash readout and exact causal outcome explanations.
-3. **Leaderboard**: Round-robin across all 5 built-in deterministic bots (`Marge`, `Vektor`, `Taktik`, `Zufall-fix`, `Sprint`), both seat orders, with league points (3 win / 1 draw), W-D-L, average score, capacity utilization, and a head-to-head matrix.
-4. **Version Comparison**: Compare `Taktik v1` vs `Taktik v2` (tunable parameters in Developer page) against the same 3 opponents on the same seeds, showing aggregate score delta, per-opponent breakdown, and changed orders.
-5. **Developer Page**: Bot interface specification, visible state schema, parameter tuner, and full `botarena/duel-log/v1` JSON export, import, and integrity verifier.
+1. **Arena (Live Duel)**: Choose Bot 1, Bot 2 (or swap seats `⇄`), and a seed; watch Play/Pause/Step (`Space`, `←`/`→`, `1`/`2`, `0.5×–4×` speed) with sealed-bid comparison ruler (`cost < bid ≤ ceiling`), capacity pips, running profit trajectory SVG (with tie-break diamonds & unfeasible order ticks), clickable 30-order mini timeline, recent order ledger, dual-game swapped summary, seed, and canonical duel-log hash.
+2. **Replay**: Reopen any duel from its seed and step order by order across Game 1 and Game 2 (swapped seats, 24u reset), with oversized seed & duel-log hash readout, live re-run determinism verification (`verifyDuelDeterminism`), and exact causal outcome explanations.
+3. **Leaderboard**: Round-robin across all 5 built-in deterministic bots (`Marge`, `Vektor`, `Taktik`, `Zufall-fix`, `Sprint`), both seat orders across 5, 10, or 20 seeds, with league points (3 win / 1 draw), W-D-L, average score, tie-break wins, capacity utilization, and a clickable head-to-head matrix.
+4. **Version Comparison**: Compare `Taktik v1` vs `Taktik v2` (tunable parameters in Developer page) against the same 3 opponents across 6 or 12 seeds, showing aggregate score delta, per-opponent breakdown, and clickable changed orders that open straight in Replay.
+5. **Developer Page**: Bot interface specification, zero-`eval` parameterized custom bot builder (live registration into Arena & Leaderboard), JSON export/copy/file import, and built-in **Tamper Test** powered by `importDuelLogJson` / `verifyDuelLog`.
 
 ## Run It
 
@@ -31,7 +31,7 @@ node serve.ts --port 8080
 # Open in desktop Chrome:
 # http://localhost:8080
 # Deterministic shot URLs:
-#   ?shot=arena&bot1=taktik&bot2=vektor&seed=116&playing=1&order=14
+#   ?shot=arena&bot1=taktik&bot2=vektor&seed=3682&playing=1&order=18
 #   ?shot=replay&bot1=taktik&bot2=vektor&seed=4203&playing=1&order=21
 #   ?shot=leaderboard
 #   ?shot=compare

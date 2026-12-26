@@ -331,3 +331,37 @@ export function runDuel(bot1, bot2, seed) {
   duel.logHash = computeLogHash(duel);
   return duel;
 }
+
+export function countRuleOutcomes(playing) {
+  const counts = {
+    lowerBid: 0,
+    tieBreak: 0,
+    onlyValid: 0,
+    unfeasible: 0,
+    noValidBid: 0,
+  };
+  for (const e of playing.entries) {
+    if (e.outcomeCode === 'lower-bid-a' || e.outcomeCode === 'lower-bid-b') counts.lowerBid += 1;
+    else if (e.outcomeCode === 'tie-seat-a' || e.outcomeCode === 'tie-seat-b') counts.tieBreak += 1;
+    else if (e.outcomeCode === 'only-valid-a' || e.outcomeCode === 'only-valid-b') counts.onlyValid += 1;
+    else if (e.outcomeCode === 'unfeasible-ceiling') counts.unfeasible += 1;
+    else counts.noValidBid += 1;
+  }
+  return counts;
+}
+
+export function verifyDuelDeterminism(duel, bot1, bot2) {
+  const replayed = runDuel(bot1, bot2, duel.seed);
+  const hashMatches = replayed.logHash === duel.logHash;
+  const totalsMatch =
+    replayed.totals.bot1Total === duel.totals.bot1Total &&
+    replayed.totals.bot2Total === duel.totals.bot2Total &&
+    replayed.winner === duel.winner;
+  return {
+    deterministic: hashMatches && totalsMatch,
+    hashMatches,
+    totalsMatch,
+    originalHash: duel.logHash,
+    replayedHash: replayed.logHash,
+  };
+}

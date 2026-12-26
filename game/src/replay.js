@@ -53,6 +53,26 @@ export function verifyDuelLog(duelLog) {
   const err2 = checkPlaying(duelLog.playing2, 'Game 2');
   if (err2) return { ok: false, error: err2 };
 
+  if (duelLog.totals) {
+    const b1g1 = duelLog.playing1.scoreA;
+    const b1g2 = duelLog.playing2.scoreB;
+    const b2g1 = duelLog.playing1.scoreB;
+    const b2g2 = duelLog.playing2.scoreA;
+    const t1 = b1g1 + b1g2;
+    const t2 = b2g1 + b2g2;
+    const expectedWinner = t1 > t2 ? 'bot1' : t2 > t1 ? 'bot2' : 'draw';
+    if (
+      duelLog.totals.bot1Total !== t1 ||
+      duelLog.totals.bot2Total !== t2 ||
+      duelLog.winner !== expectedWinner
+    ) {
+      return {
+        ok: false,
+        error: `Totals mismatch: expected ${t1}-${t2} (${expectedWinner}).`,
+      };
+    }
+  }
+
   const recomputedHash = computeLogHash(duelLog);
   const hashMatches = recomputedHash === duelLog.logHash;
   if (!hashMatches) {

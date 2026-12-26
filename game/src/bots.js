@@ -222,6 +222,25 @@ export const BOT_VERSION_PRESETS = {
   }),
 };
 
+export function validateBotConfig(config) {
+  if (!config || typeof config.name !== 'string' || !config.name.trim()) {
+    return { ok: false, error: 'Bot name is required.' };
+  }
+  const margin = Number(config.baseMarginRatio);
+  const density = Number(config.minDensity);
+  const pace = Number(config.paceSensitivity);
+  if (!Number.isFinite(margin) || margin < 0.05 || margin > 0.95) {
+    return { ok: false, error: 'Base margin ratio must be between 0.05 and 0.95.' };
+  }
+  if (!Number.isFinite(density) || density < 0 || density > 5) {
+    return { ok: false, error: 'Min density must be between 0.0 and 5.0.' };
+  }
+  if (!Number.isFinite(pace) || pace < 0 || pace > 0.1) {
+    return { ok: false, error: 'Pace sensitivity must be between 0.00 and 0.10.' };
+  }
+  return { ok: true, error: null };
+}
+
 export function registerBot(botDef) {
   if (!botDef || typeof botDef.id !== 'string' || typeof botDef.decide !== 'function') {
     throw new Error('Bot must provide string id and decide(state) function');
@@ -230,6 +249,15 @@ export function registerBot(botDef) {
   if (existing >= 0) BUILTIN_BOTS[existing] = botDef;
   else BUILTIN_BOTS.push(botDef);
   return BUILTIN_BOTS;
+}
+
+export function removeCustomBot(id) {
+  const coreIds = new Set(['taktik', 'vektor', 'sprint', 'marge', 'zufall-fix']);
+  if (coreIds.has(id)) return false;
+  const idx = BUILTIN_BOTS.findIndex((b) => b.id === id);
+  if (idx < 0) return false;
+  BUILTIN_BOTS.splice(idx, 1);
+  return true;
 }
 
 export function getBotById(id) {

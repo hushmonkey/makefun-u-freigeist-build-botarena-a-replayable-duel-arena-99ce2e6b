@@ -39,4 +39,7 @@ cpSync(shotSrc, join(out, 'screenshots'), { recursive: true });
 const dossierBytes = buildDossier(out, CAPS);
 const dossierPath = join(out, 'dossier.json');
 writeFileSync(dossierPath, dossierBytes);
-console.log(`BotArena dossier ready: ${dossierPath} (${dossierBytes.length} bytes, ${shotFiles.length} shots)`);
+const gameFiles = readdirSync(join(out, 'game')).sort();
+console.log(
+  `BotArena dossier ready: ${dossierPath} (${dossierBytes.length} bytes, ${shotFiles.length} shots: ${shotFiles.join(', ')}, game entries: ${gameFiles.join(', ')})`,
+);

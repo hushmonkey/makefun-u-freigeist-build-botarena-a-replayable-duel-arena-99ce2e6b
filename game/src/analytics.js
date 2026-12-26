@@ -4,7 +4,14 @@
 import { ARENA_RULES, runDuel } from './engine.js';
 
 export const DEFAULT_LEAGUE_SEEDS = Object.freeze([101, 207, 313, 419, 521, 631, 743, 857, 967, 1087]);
+export const DEFAULT_LEAGUE_SEEDS_EXT = Object.freeze([
+  101, 207, 313, 419, 521, 631, 743, 857, 967, 1087,
+  1201, 1327, 1451, 1579, 1699, 1811, 1933, 2063, 2179, 2297,
+]);
 export const DEFAULT_COMPARE_SEEDS = Object.freeze([101, 207, 313, 419, 521, 631]);
+export const DEFAULT_COMPARE_SEEDS_EXT = Object.freeze([
+  101, 207, 313, 419, 521, 631, 743, 857, 967, 1087, 1201, 1327,
+]);
 
 export function runRoundRobinLeaderboard(bots, seeds = DEFAULT_LEAGUE_SEEDS) {
   const stats = new Map();
@@ -24,6 +31,7 @@ export function runRoundRobinLeaderboard(bots, seeds = DEFAULT_LEAGUE_SEEDS) {
       totalScore: 0,
       totalCapUsed: 0,
       totalOrdersWon: 0,
+      tieBreakWins: 0,
       capPossible: 0,
     });
     matrix[bot.id] = {};
@@ -52,6 +60,12 @@ export function runRoundRobinLeaderboard(bots, seeds = DEFAULT_LEAGUE_SEEDS) {
         s2.totalCapUsed += duel.totals.capUsed2;
         s1.totalOrdersWon += duel.totals.wins1;
         s2.totalOrdersWon += duel.totals.wins2;
+        s1.tieBreakWins +=
+          duel.playing1.entries.filter((e) => e.outcomeCode === 'tie-seat-a').length +
+          duel.playing2.entries.filter((e) => e.outcomeCode === 'tie-seat-b').length;
+        s2.tieBreakWins +=
+          duel.playing1.entries.filter((e) => e.outcomeCode === 'tie-seat-b').length +
+          duel.playing2.entries.filter((e) => e.outcomeCode === 'tie-seat-a').length;
         s1.capPossible += ARENA_RULES.startCapacity * 2;
         s2.capPossible += ARENA_RULES.startCapacity * 2;
 
@@ -203,6 +217,9 @@ export function compareBotVersions(versionX, versionY, opponents, seeds = DEFAUL
     });
   }
 
+  const improvedOrders = changedOrders.filter((c) => c.delta > 0).length;
+  const regressedOrders = changedOrders.filter((c) => c.delta < 0).length;
+
   return {
     versionX: { id: versionX.id, name: versionX.name, totalScore: totalX, wins: winsX, draws: drawsX, losses: lossesX },
     versionY: { id: versionY.id, name: versionY.name, totalScore: totalY, wins: winsY, draws: drawsY, losses: lossesY },
@@ -212,5 +229,7 @@ export function compareBotVersions(versionX, versionY, opponents, seeds = DEFAUL
     seeds: [...seeds],
     byOpponent,
     changedOrders,
+    improvedOrders,
+    regressedOrders,
   };
 }

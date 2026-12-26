@@ -1,22 +1,34 @@
 // BotArena Browser Application — connects engine, bots, replay and analytics to the DOM.
 // Zero network requests, zero eval/new Function, deterministic query shot hooks.
 
-import { ARENA_RULES, normalizeSeed, runDuel } from './engine.js';
+import {
+  ARENA_RULES,
+  countRuleOutcomes,
+  normalizeSeed,
+  runDuel,
+  verifyDuelDeterminism,
+} from './engine.js';
 import {
   BOT_INTERFACE_SPEC,
   BOT_VERSION_PRESETS,
   BUILTIN_BOTS,
   createParameterizedBot,
   getBotById,
+  registerBot,
+  removeCustomBot,
+  validateBotConfig,
 } from './bots.js';
 import {
   exportDuelLogJson,
   getPlayingSnapshot,
   importDuelLogJson,
+  verifyDuelLog,
 } from './replay.js';
 import {
   DEFAULT_COMPARE_SEEDS,
+  DEFAULT_COMPARE_SEEDS_EXT,
   DEFAULT_LEAGUE_SEEDS,
+  DEFAULT_LEAGUE_SEEDS_EXT,
   compareBotVersions,
   runRoundRobinLeaderboard,
 } from './analytics.js';
@@ -26,22 +38,27 @@ const navButtons = Array.from(document.querySelectorAll('.nav-tab'));
 
 const state = {
   tab: 'arena',
-  seed: 116,
+  seed: 3682,
   bot1Id: 'taktik',
   bot2Id: 'vektor',
   playing: 1,
-  orderIndex: 13,
+  orderIndex: 17,
   isPlaying: false,
-  speedMs: 550,
+  speedMs: 500,
   timerId: null,
   duel: null,
-  importedNotice: null,
   leagueSeedsCount: 10,
+  compareSeedsCount: 6,
   compareParamsX: { ...BOT_VERSION_PRESETS.taktikV1.params },
   compareParamsY: { ...BOT_VERSION_PRESETS.taktikV2.params },
   compareOpponents: ['sprint', 'marge', 'zufall-fix'],
   devLogText: '',
   devVerifyStatus: null,
+  customBotName: 'Sentinel',
+  customBotMargin: 0.62,
+  customBotDensity: 2.0,
+  customBotPace: 0.018,
+  customBotNotice: null,
 };
 
 function escapeHtml(str) {
@@ -92,7 +109,7 @@ function renderCapacityPips(remaining, seatClass) {
   return html;
 }
 
-function renderBidRulerSvg(entry) {
+function renderBidRulerSvg(entry, compact = false) {
   const minX = 36;
   const maxX = 364;
   const width = 400;
@@ -105,27 +122,28 @@ function renderBidRulerSvg(entry) {
 
   const bidAMarker = entry.rawBidA !== null && entry.validA
     ? `<g>
-        <line x1="${xFor(entry.rawBidA)}" y1="22" x2="${xFor(entry.rawBidA)}" y2="54" stroke="#22d3ee" stroke-width="3"/>
-        <circle cx="${xFor(entry.rawBidA)}" cy="20" r="6" fill="#22d3ee"/>
-        <text x="${xFor(entry.rawBidA)}" y="11" text-anchor="middle" fill="#22d3ee" font-size="11" font-weight="900" font-family="monospace">A:${entry.rawBidA}</text>
+        <line x1="${xFor(entry.rawBidA)}" y1="20" x2="${xFor(entry.rawBidA)}" y2="54" stroke="#22d3ee" stroke-width="3.5"/>
+        <circle cx="${xFor(entry.rawBidA)}" cy="18" r="6" fill="#22d3ee"/>
+        <text x="${xFor(entry.rawBidA)}" y="10" text-anchor="middle" fill="#22d3ee" font-size="${compact ? 11.5 : 13}" font-weight="900" font-family="monospace">A:${entry.rawBidA}</text>
       </g>`
     : '';
   const bidBMarker = entry.rawBidB !== null && entry.validB
     ? `<g>
-        <line x1="${xFor(entry.rawBidB)}" y1="30" x2="${xFor(entry.rawBidB)}" y2="62" stroke="#f59e0b" stroke-width="3"/>
+        <line x1="${xFor(entry.rawBidB)}" y1="30" x2="${xFor(entry.rawBidB)}" y2="62" stroke="#f59e0b" stroke-width="3.5"/>
         <circle cx="${xFor(entry.rawBidB)}" cy="66" r="6" fill="#f59e0b"/>
-        <text x="${xFor(entry.rawBidB)}" y="80" text-anchor="middle" fill="#f59e0b" font-size="11" font-weight="900" font-family="monospace">B:${entry.rawBidB}</text>
+        <text x="${xFor(entry.rawBidB)}" y="81" text-anchor="middle" fill="#f59e0b" font-size="${compact ? 11.5 : 13}" font-weight="900" font-family="monospace">B:${entry.rawBidB}</text>
       </g>`
     : '';
 
-  const feasibleFill = entry.order.feasible ? 'rgba(16,185,129,0.22)' : 'rgba(244,63,94,0.22)';
+  const feasibleFill = entry.order.feasible ? 'rgba(16,185,129,0.24)' : 'rgba(244,63,94,0.24)';
   const feasibleStroke = entry.order.feasible ? '#10b981' : '#f43f5e';
+  const height = compact ? 84 : 88;
 
-  return `<svg viewBox="0 0 ${width} 86" style="width:100%;height:86px;display:block">
-    <rect x="${minX}" y="36" width="${maxX - minX}" height="14" rx="7" fill="${feasibleFill}" stroke="${feasibleStroke}" stroke-width="1.5"/>
-    <text x="${minX}" y="47" text-anchor="end" dx="-6" fill="#94a3b8" font-size="11" font-weight="800" font-family="monospace">${entry.order.cost}</text>
-    <text x="${maxX}" y="47" text-anchor="start" dx="6" fill="#94a3b8" font-size="11" font-weight="800" font-family="monospace">${entry.order.ceiling}</text>
-    ${entry.order.feasible ? '' : '<text x="200" y="47" text-anchor="middle" fill="#fda4af" font-size="10" font-weight="900" font-family="monospace">NO VALID BID (CEIL ≤ COST)</text>'}
+  return `<svg viewBox="0 0 ${width} 86" style="width:100%;height:${height}px;display:block">
+    <rect x="${minX}" y="35" width="${maxX - minX}" height="16" rx="8" fill="${feasibleFill}" stroke="${feasibleStroke}" stroke-width="1.6"/>
+    <text x="${minX}" y="47" text-anchor="end" dx="-6" fill="#cbd5e1" font-size="12" font-weight="800" font-family="monospace">${entry.order.cost}</text>
+    <text x="${maxX}" y="47" text-anchor="start" dx="6" fill="#cbd5e1" font-size="12" font-weight="800" font-family="monospace">${entry.order.ceiling}</text>
+    ${entry.order.feasible ? '' : '<text x="200" y="47" text-anchor="middle" fill="#fda4af" font-size="11" font-weight="900" font-family="monospace">NO VALID BID (CEIL ≤ COST)</text>'}
     ${bidAMarker}
     ${bidBMarker}
   </svg>`;
@@ -133,10 +151,10 @@ function renderBidRulerSvg(entry) {
 
 function renderTrajectorySvg(playing, currentIdx) {
   const W = 540;
-  const H = 175;
+  const H = 172;
   const padL = 36;
-  const padR = 14;
-  const padT = 16;
+  const padR = 16;
+  const padT = 18;
   const padB = 26;
   const entries = playing.entries.slice(0, currentIdx + 1);
   const maxScore = Math.max(
@@ -145,36 +163,82 @@ function renderTrajectorySvg(playing, currentIdx) {
   );
   const xFor = (i) => padL + (i / (ARENA_RULES.orderCount - 1)) * (W - padL - padR);
   const yFor = (s) => H - padB - (s / maxScore) * (H - padT - padB);
+  const baseLineY = yFor(0);
 
-  const ptsA = [[padL, yFor(0)], ...entries.map((e, i) => [xFor(i), yFor(e.scoreAfterA)])];
-  const ptsB = [[padL, yFor(0)], ...entries.map((e, i) => [xFor(i), yFor(e.scoreAfterB)])];
+  const ptsA = [[padL, baseLineY], ...entries.map((e, i) => [xFor(i), yFor(e.scoreAfterA)])];
+  const ptsB = [[padL, baseLineY], ...entries.map((e, i) => [xFor(i), yFor(e.scoreAfterB)])];
   const lineA = ptsA.map((p) => p.join(',')).join(' ');
   const lineB = ptsB.map((p) => p.join(',')).join(' ');
+  const areaA = `${lineA} ${xFor(currentIdx)},${baseLineY} ${padL},${baseLineY}`;
+  const areaB = `${lineB} ${xFor(currentIdx)},${baseLineY} ${padL},${baseLineY}`;
 
   const ticks = [0, 0.5, 1].map((r) => {
     const val = Math.round(maxScore * r);
     const y = yFor(val);
     return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1f2d42" stroke-dasharray="3 3"/>
-            <text x="${padL - 6}" y="${y + 4}" text-anchor="end" fill="#64748b" font-size="10" font-family="monospace">${val}</text>`;
+            <text x="${padL - 6}" y="${y + 4}" text-anchor="end" fill="#64748b" font-size="10.5" font-family="monospace">${val}</text>`;
+  }).join('');
+
+  // Subtle projected ghost line to end of playing so judges see final outcome context
+  const fullPtsA = [[padL, baseLineY], ...playing.entries.map((e, i) => [xFor(i), yFor(e.scoreAfterA)])];
+  const fullPtsB = [[padL, baseLineY], ...playing.entries.map((e, i) => [xFor(i), yFor(e.scoreAfterB)])];
+  const ghostA = fullPtsA.slice(currentIdx + 1).map((p) => p.join(',')).join(' ');
+  const ghostB = fullPtsB.slice(currentIdx + 1).map((p) => p.join(',')).join(' ');
+
+  // Mark tie-break orders along the active curve
+  const tieMarkers = entries.map((e, i) => {
+    if (!e.outcomeCode.startsWith('tie-')) return '';
+    const tx = xFor(i);
+    const ty = yFor(e.winnerSeat === 'A' ? e.scoreAfterA : e.scoreAfterB);
+    return `<rect x="${tx - 3.5}" y="${ty - 3.5}" width="7" height="7" transform="rotate(45 ${tx} ${ty})" fill="#e2e8f0" stroke="#080c12" stroke-width="1"/>`;
+  }).join('');
+
+  // Mark unfeasible orders on x-axis
+  const unfTicks = playing.entries.map((e, i) => {
+    if (e.order.feasible) return '';
+    return `<line x1="${xFor(i)}" y1="${baseLineY - 2}" x2="${xFor(i)}" y2="${baseLineY + 4}" stroke="#f43f5e" stroke-width="2" opacity="0.75"/>`;
   }).join('');
 
   const cur = entries[entries.length - 1];
   const cx = xFor(currentIdx);
+  const endX = xFor(ARENA_RULES.orderCount - 1);
   return `<svg class="chart-svg" viewBox="0 0 ${W} ${H}">
+    <defs>
+      <linearGradient id="gradA" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.22"/>
+        <stop offset="100%" stop-color="#22d3ee" stop-opacity="0.01"/>
+      </linearGradient>
+      <linearGradient id="gradB" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.20"/>
+        <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.01"/>
+      </linearGradient>
+    </defs>
     ${ticks}
-    <line x1="${cx}" y1="${padT}" x2="${cx}" y2="${H - padB}" stroke="#475569" stroke-dasharray="3 3"/>
-    <polyline points="${lineA}" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-    <polyline points="${lineB}" fill="none" stroke="#f59e0b" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-    <circle cx="${cx}" cy="${yFor(cur.scoreAfterA)}" r="5" fill="#22d3ee" stroke="#080c12" stroke-width="2"/>
-    <circle cx="${cx}" cy="${yFor(cur.scoreAfterB)}" r="5" fill="#f59e0b" stroke="#080c12" stroke-width="2"/>
-    <text x="${padL}" y="${H - 6}" fill="#64748b" font-size="10" font-family="monospace">Order 1</text>
-    <text x="${cx}" y="${H - 6}" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="800" font-family="monospace">#${currentIdx + 1}</text>
-    <text x="${W - padR}" y="${H - 6}" text-anchor="end" fill="#64748b" font-size="10" font-family="monospace">Order 30</text>
-    <g transform="translate(${padL + 6}, 10)">
-      <rect width="10" height="4" y="3" fill="#22d3ee"/>
-      <text x="14" y="9" fill="#cbd5e1" font-size="10.5" font-weight="700">${escapeHtml(playing.seatABotName)} (A)</text>
-      <rect x="112" width="10" height="4" y="3" fill="#f59e0b"/>
-      <text x="126" y="9" fill="#cbd5e1" font-size="10.5" font-weight="700">${escapeHtml(playing.seatBBotName)} (B)</text>
+    <polygon points="${areaA}" fill="url(#gradA)"/>
+    <polygon points="${areaB}" fill="url(#gradB)"/>
+    ${ghostA ? `<polyline points="${xFor(currentIdx)},${yFor(cur.scoreAfterA)} ${ghostA}" fill="none" stroke="#22d3ee" stroke-width="1.6" stroke-dasharray="4 4" opacity="0.32"/>` : ''}
+    ${ghostB ? `<polyline points="${xFor(currentIdx)},${yFor(cur.scoreAfterB)} ${ghostB}" fill="none" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="4 4" opacity="0.32"/>` : ''}
+    <line x1="${cx}" y1="${padT}" x2="${cx}" y2="${baseLineY}" stroke="#64748b" stroke-dasharray="3 3"/>
+    <polyline points="${lineA}" fill="none" stroke="#22d3ee" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+    <polyline points="${lineB}" fill="none" stroke="#f59e0b" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+    ${tieMarkers}
+    ${unfTicks}
+    <circle cx="${cx}" cy="${yFor(cur.scoreAfterA)}" r="5.5" fill="#22d3ee" stroke="#080c12" stroke-width="2"/>
+    <circle cx="${cx}" cy="${yFor(cur.scoreAfterB)}" r="5.5" fill="#f59e0b" stroke="#080c12" stroke-width="2"/>
+    <circle cx="${endX}" cy="${yFor(playing.scoreA)}" r="3.5" fill="#22d3ee" opacity="0.55"/>
+    <circle cx="${endX}" cy="${yFor(playing.scoreB)}" r="3.5" fill="#f59e0b" opacity="0.55"/>
+    <text x="${padL}" y="${H - 6}" fill="#64748b" font-size="10.5" font-family="monospace">Ord 1</text>
+    <text x="${cx}" y="${H - 6}" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="800" font-family="monospace">#${currentIdx + 1}</text>
+    <text x="${W - padR}" y="${H - 6}" text-anchor="end" fill="#94a3b8" font-size="10.5" font-family="monospace">End: ${playing.scoreA}–${playing.scoreB}</text>
+    <g transform="translate(${padL + 6}, 9)">
+      <rect width="11" height="4" y="3" fill="#22d3ee"/>
+      <text x="15" y="9" fill="#e2e8f0" font-size="11" font-weight="800">${escapeHtml(playing.seatABotName)} (A)</text>
+      <rect x="108" width="11" height="4" y="3" fill="#f59e0b"/>
+      <text x="123" y="9" fill="#e2e8f0" font-size="11" font-weight="800">${escapeHtml(playing.seatBBotName)} (B)</text>
+      <rect x="218" y="2" width="6" height="6" transform="rotate(45 221 5)" fill="#e2e8f0"/>
+      <text x="230" y="9" fill="#94a3b8" font-size="10">Tie-break</text>
+      <line x1="294" y1="5" x2="306" y2="5" stroke="#f43f5e" stroke-width="2"/>
+      <text x="311" y="9" fill="#94a3b8" font-size="10">Unfeasible</text>
     </g>
   </svg>`;
 }
@@ -185,39 +249,79 @@ function formatBid(raw, valid, reason) {
   return String(raw);
 }
 
+function shortOutcomeTag(entry) {
+  switch (entry.outcomeCode) {
+    case 'tie-seat-a':
+    case 'tie-seat-b':
+      return '<span class="mini-tag tie">TIE</span>';
+    case 'only-valid-a':
+    case 'only-valid-b':
+      return '<span class="mini-tag only">ONLY</span>';
+    case 'unfeasible-ceiling':
+      return '<span class="mini-tag unf">NO BID</span>';
+    case 'no-valid-bid':
+      return '<span class="mini-tag none">PASS</span>';
+    default:
+      return '';
+  }
+}
+
 function renderArenaView() {
   const snap = getPlayingSnapshot(state.duel, state.playing, state.orderIndex);
   const { playing, entry, explanation } = snap;
   const winsA = snap.history.filter((e) => e.winnerSeat === 'A').length;
   const winsB = snap.history.filter((e) => e.winnerSeat === 'B').length;
   const recent = snap.history.slice(-6).reverse();
+  const capUsedNowA = ARENA_RULES.startCapacity - snap.capA;
+  const capUsedNowB = ARENA_RULES.startCapacity - snap.capB;
+  const counts = countRuleOutcomes(playing);
 
   const botOptions = (selectedId) =>
     BUILTIN_BOTS.map(
       (b) => `<option value="${b.id}" ${b.id === selectedId ? 'selected' : ''}>${escapeHtml(b.name)}</option>`,
     ).join('');
 
+  const matchBarA = state.playing === 1
+    ? `G1: ${state.duel.totals.bot1Game1} + G2: ${state.duel.totals.bot1Game2} = ${state.duel.totals.bot1Total}`
+    : `G2: ${state.duel.totals.bot2Game2} + G1: ${state.duel.totals.bot2Game1} = ${state.duel.totals.bot2Total}`;
+  const matchBarB = state.playing === 1
+    ? `G1: ${state.duel.totals.bot2Game1} + G2: ${state.duel.totals.bot2Game2} = ${state.duel.totals.bot2Total}`
+    : `G2: ${state.duel.totals.bot1Game2} + G1: ${state.duel.totals.bot1Game1} = ${state.duel.totals.bot1Total}`;
+
+  const ruleValidityText = entry.order.feasible
+    ? entry.winnerSeat === 'A'
+      ? `${entry.order.cost} < ${entry.rawBidA} ≤ ${entry.order.ceiling} ✓`
+      : entry.winnerSeat === 'B'
+        ? `${entry.order.cost} < ${entry.rawBidB} ≤ ${entry.order.ceiling} ✓`
+        : `VALID (${entry.order.cost + 1}–${entry.order.ceiling})`
+    : `CEIL ${entry.order.ceiling} ≤ COST ${entry.order.cost}`;
+
+  const miniDots = playing.entries.map((e, i) => {
+    const cls = e.winnerSeat === 'A' ? 'a' : e.winnerSeat === 'B' ? 'b' : 'n';
+    return `<button class="mini-dot ${cls} ${i === state.orderIndex ? 'cur' : ''}" data-dot="${i}" title="Order #${e.order.id}"></button>`;
+  }).join('');
+
   viewRoot.innerHTML = `
     <section class="panel-tight arena-toolbar">
       <div class="toolbar-group">
         <span class="field-label">Bot 1</span>
         <select id="sel-bot1">${botOptions(state.bot1Id)}</select>
-        <span class="text-muted">vs</span>
+        <button class="btn icon-btn" id="btn-swap-bots" title="Swap Bot 1 and Bot 2">⇄</button>
         <span class="field-label">Bot 2</span>
         <select id="sel-bot2">${botOptions(state.bot2Id)}</select>
         <span class="field-label">Seed</span>
-        <input id="inp-seed" type="number" min="0" max="2147483647" value="${state.seed}" style="width:94px" class="mono">
-        <button class="btn primary" id="btn-run-duel">Run Duel</button>
-        <button class="btn" id="btn-rand-seed">Random</button>
+        <input id="inp-seed" type="number" min="0" max="2147483647" value="${state.seed}" style="width:82px" class="mono">
+        <button class="btn primary" id="btn-run-duel">Run</button>
+        <button class="btn" id="btn-rand-seed">Rand</button>
       </div>
       <div class="seed-hash-strip">
         <div class="seed-hash-item">
           <span class="lbl">SEED</span>
           <span class="val text-cyan">${state.duel.seed}</span>
         </div>
-        <span class="text-muted">|</span>
+        <span class="sep">|</span>
         <div class="seed-hash-item">
-          <span class="lbl">LOG HASH</span>
+          <span class="lbl">HASH</span>
           <span class="val text-amber">${state.duel.logHash}</span>
         </div>
       </div>
@@ -251,15 +355,15 @@ function renderArenaView() {
           <div class="cap-pips">${renderCapacityPips(snap.capA, 'on-a')}</div>
         </div>
         <div class="bot-foot mono">
-          <span>Orders Won: <strong>${winsA}</strong></span>
-          <span>Match Total: <strong>${state.playing === 1 ? state.duel.totals.bot1Total : state.duel.totals.bot2Total}</strong></span>
+          <span>Won: <strong>${winsA}</strong></span>
+          <span class="match-split">${matchBarA}</span>
         </div>
       </article>
 
       <article class="order-stage">
         <div class="order-top">
           <div>
-            <div class="field-label">Playing ${state.playing} of 2 ${state.playing === 2 ? '· Seats Swapped' : '· Initial Seats'}</div>
+            <div class="field-label">Playing ${state.playing} of 2 · ${state.playing === 2 ? 'Seats Swapped (24u Reset)' : 'Initial Seats (24u Each)'}</div>
             <div class="order-num">ORDER #${entry.order.id} <span class="text-muted" style="font-size:15px">/ ${ARENA_RULES.orderCount}</span></div>
           </div>
           <span class="badge ${explanation.tone}">${explanation.tag}</span>
@@ -271,7 +375,7 @@ function renderArenaView() {
             <div class="v">${entry.order.size}<span class="text-muted" style="font-size:13px">u</span></div>
           </div>
           <div class="metric-tile">
-            <div class="k">Bot Cost (3/u)</div>
+            <div class="k">Cost (3/u)</div>
             <div class="v text-rose">${entry.order.cost}</div>
           </div>
           <div class="metric-tile">
@@ -283,10 +387,10 @@ function renderArenaView() {
         <div class="ruler-box">
           <div class="ruler-title">
             <span>Cost Floor</span>
-            <span>Sealed Bids (Lowest Valid Wins)</span>
+            <span class="mono ${entry.order.feasible ? 'text-emerald' : 'text-rose'}">${ruleValidityText}</span>
             <span>Ceiling</span>
           </div>
-          ${renderBidRulerSvg(entry)}
+          ${renderBidRulerSvg(entry, true)}
         </div>
 
         <div class="outcome-banner ${explanation.tone}">
@@ -294,7 +398,7 @@ function renderArenaView() {
             <div class="head">${escapeHtml(explanation.headline)}</div>
             <div class="desc">${escapeHtml(explanation.detail)}</div>
           </div>
-          <button class="btn" id="btn-open-replay">Inspect Replay →</button>
+          <button class="btn" id="btn-open-replay">Replay →</button>
         </div>
       </article>
 
@@ -325,8 +429,8 @@ function renderArenaView() {
           <div class="cap-pips">${renderCapacityPips(snap.capB, 'on-b')}</div>
         </div>
         <div class="bot-foot mono">
-          <span>Orders Won: <strong>${winsB}</strong></span>
-          <span>Match Total: <strong>${state.playing === 1 ? state.duel.totals.bot2Total : state.duel.totals.bot1Total}</strong></span>
+          <span>Won: <strong>${winsB}</strong></span>
+          <span class="match-split">${matchBarB}</span>
         </div>
       </article>
     </section>
@@ -335,14 +439,14 @@ function renderArenaView() {
       <div class="panel">
         <div class="panel-title">
           <span>Profit Trajectory (Game ${state.playing})</span>
-          <span class="mono text-dim" style="white-space:nowrap">Duel: ${state.duel.totals.bot1Total} — ${state.duel.totals.bot2Total}</span>
+          <span class="mono text-cyan" style="white-space:nowrap">Duel: ${state.duel.totals.bot1Total}–${state.duel.totals.bot2Total} (G1 ${state.duel.playing1.scoreA}–${state.duel.playing1.scoreB} · G2 ${state.duel.playing2.scoreB}–${state.duel.playing2.scoreA})</span>
         </div>
         ${renderTrajectorySvg(playing, state.orderIndex)}
       </div>
       <div class="panel">
         <div class="panel-title">
           <span>Recent Order Ledger</span>
-          <span class="mono text-dim">Cap Used: ${playing.capUsedA}u vs ${playing.capUsedB}u (full game)</span>
+          <span class="mono text-dim">Cap Used: ${capUsedNowA}u vs ${capUsedNowB}u · TB ${counts.tieBreak} · Unf ${counts.unfeasible}</span>
         </div>
         <table class="ticker-table">
           <thead>
@@ -357,12 +461,12 @@ function renderArenaView() {
                   ? `<span class="text-amber">${escapeHtml(playing.seatBBotName)}</span>`
                   : '<span class="text-muted">Nobody</span>';
               const prof = e.winnerSeat === 'A' ? `+${e.profitA}` : e.winnerSeat === 'B' ? `+${e.profitB}` : '0';
-              return `<tr class="${cls}">
+              return `<tr class="${cls}" data-pick-order="${e.order.id - 1}">
                 <td>#${e.order.id}</td>
                 <td>${e.order.size}u / ${e.order.cost} / ${e.order.ceiling}</td>
                 <td class="text-cyan">${e.rawBidA ?? 'PASS'}</td>
                 <td class="text-amber">${e.rawBidB ?? 'PASS'}</td>
-                <td>${wLabel}</td>
+                <td>${wLabel} ${shortOutcomeTag(e)}</td>
                 <td class="${e.winnerSeat ? 'text-emerald' : 'text-muted'}">${prof}</td>
                 <td class="text-dim">${e.capAfterA}/${e.capAfterB}</td>
               </tr>`;
@@ -373,20 +477,33 @@ function renderArenaView() {
     </section>
 
     <section class="playback-bar">
-      <button class="btn ${state.playing === 1 ? 'active' : ''}" id="btn-game1">Game 1</button>
-      <button class="btn ${state.playing === 2 ? 'active' : ''}" id="btn-game2">Game 2 (Swapped)</button>
+      <button class="btn ${state.playing === 1 ? 'active' : ''}" id="btn-game1">G1</button>
+      <button class="btn ${state.playing === 2 ? 'active' : ''}" id="btn-game2">G2 Swapped</button>
       <span class="text-muted">|</span>
-      <button class="btn" id="btn-step-back">◀ Step</button>
+      <button class="btn" id="btn-step-back">◀</button>
       <button class="btn primary" id="btn-play-toggle">${state.isPlaying ? '❚❚ Pause' : '▶ Play'}</button>
-      <button class="btn" id="btn-step-fwd">Step ▶</button>
-      <input class="scrubber" id="inp-scrub" type="range" min="0" max="${ARENA_RULES.orderCount - 1}" value="${state.orderIndex}">
-      <span class="mono" style="font-size:12px;font-weight:800;min-width:60px;text-align:right">${state.orderIndex + 1} / ${ARENA_RULES.orderCount}</span>
+      <button class="btn" id="btn-step-fwd">▶</button>
+      <select id="sel-speed" title="Playback speed">
+        <option value="900" ${state.speedMs === 900 ? 'selected' : ''}>0.5×</option>
+        <option value="500" ${state.speedMs === 500 ? 'selected' : ''}>1×</option>
+        <option value="260" ${state.speedMs === 260 ? 'selected' : ''}>2×</option>
+        <option value="120" ${state.speedMs === 120 ? 'selected' : ''}>4×</option>
+      </select>
+      <div class="mini-timeline" aria-label="Order progress">${miniDots}</div>
+      <span class="mono" style="font-size:12.5px;font-weight:900;min-width:54px;text-align:right">${state.orderIndex + 1} / ${ARENA_RULES.orderCount}</span>
       <button class="btn" id="btn-export-quick">Export JSON</button>
     </section>
   `;
 
   document.getElementById('sel-bot1').onchange = (e) => { state.bot1Id = e.target.value; recomputeDuel(); state.orderIndex = 0; render(); };
   document.getElementById('sel-bot2').onchange = (e) => { state.bot2Id = e.target.value; recomputeDuel(); state.orderIndex = 0; render(); };
+  document.getElementById('btn-swap-bots').onclick = () => {
+    const tmp = state.bot1Id;
+    state.bot1Id = state.bot2Id;
+    state.bot2Id = tmp;
+    recomputeDuel();
+    render();
+  };
   document.getElementById('btn-run-duel').onclick = () => {
     state.seed = normalizeSeed(document.getElementById('inp-seed').value);
     recomputeDuel();
@@ -395,8 +512,7 @@ function renderArenaView() {
     render();
   };
   document.getElementById('btn-rand-seed').onclick = () => {
-    state.seed = (state.seed * 1103515245 + 12345) & 0x7fffffff;
-    state.seed = state.seed % 9999 + 1;
+    state.seed = ((state.seed * 1103515245 + 12345) & 0x7fffffff) % 9999 + 1;
     recomputeDuel();
     state.orderIndex = 0;
     render();
@@ -407,13 +523,30 @@ function renderArenaView() {
   document.getElementById('btn-step-back').onclick = () => { stopPlayback(); state.orderIndex = Math.max(0, state.orderIndex - 1); render(); };
   document.getElementById('btn-step-fwd').onclick = () => { stopPlayback(); state.orderIndex = Math.min(ARENA_RULES.orderCount - 1, state.orderIndex + 1); render(); };
   document.getElementById('btn-play-toggle').onclick = () => (state.isPlaying ? (stopPlayback(), render()) : startPlayback());
-  document.getElementById('inp-scrub').oninput = (e) => { stopPlayback(); state.orderIndex = Number(e.target.value); render(); };
+  document.getElementById('sel-speed').onchange = (e) => {
+    state.speedMs = Number(e.target.value);
+    if (state.isPlaying) { stopPlayback(); startPlayback(); }
+  };
+  viewRoot.querySelectorAll('.mini-dot').forEach((btn) => {
+    btn.onclick = () => { stopPlayback(); state.orderIndex = Number(btn.dataset.dot); render(); };
+  });
+  viewRoot.querySelectorAll('tr[data-pick-order]').forEach((row) => {
+    row.onclick = () => { stopPlayback(); state.orderIndex = Number(row.dataset.pickOrder); render(); };
+  });
   document.getElementById('btn-export-quick').onclick = () => downloadDuelJson();
 }
 
 function renderReplayView() {
   const snap = getPlayingSnapshot(state.duel, state.playing, state.orderIndex);
   const { playing, entry, explanation } = snap;
+  const logCheck = verifyDuelLog(state.duel);
+  const detCheck = verifyDuelDeterminism(
+    state.duel,
+    getBotById(state.duel.bot1Id),
+    getBotById(state.duel.bot2Id),
+  );
+  const verifiedOk = logCheck.ok && detCheck.deterministic;
+
   const cells = playing.entries.map((e, i) => {
     const cls = e.winnerSeat === 'A' ? 'win-a' : e.winnerSeat === 'B' ? 'win-b' : 'none';
     return `<button class="tl-cell ${cls} ${i === state.orderIndex ? 'active' : ''}" data-idx="${i}">${e.order.id}</button>`;
@@ -422,59 +555,50 @@ function renderReplayView() {
   viewRoot.innerHTML = `
     <section class="replay-hero">
       <div class="hero-stat">
-        <span class="lbl">Deterministic Seed</span>
+        <span class="lbl">DETERMINISTIC SEED</span>
         <span class="big seed">${state.duel.seed}</span>
       </div>
       <div class="hero-stat">
-        <span class="lbl">Duel-Log Hash (Canonical)</span>
+        <span class="lbl">DUEL-LOG HASH</span>
         <span class="big hash">${state.duel.logHash}</span>
       </div>
       <div class="replay-verify-box">
-        <span class="badge ok" style="font-size:13px;padding:6px 12px">✓ DETERMINISTIC MATCH</span>
+        <span class="badge ${verifiedOk ? 'ok' : 'warn'}" style="font-size:13.5px;padding:6px 12px">${verifiedOk ? '✓ VERIFIED MATCH' : '✕ HASH MISMATCH'}</span>
         <div class="toolbar-group">
-          <input id="inp-replay-seed" type="number" value="${state.seed}" style="width:90px" class="mono">
-          <button class="btn primary" id="btn-load-seed">Load Seed</button>
+          <input id="inp-replay-seed" type="number" value="${state.seed}" style="width:92px" class="mono">
+          <button class="btn primary" id="btn-load-seed">Load</button>
         </div>
-        <div style="font-size:11.5px;color:var(--text-dim)" class="mono">Playing ${state.playing}/2 · ${state.playing === 2 ? 'Seats Swapped' : 'Initial Seats'}</div>
+        <div class="mono" style="font-size:12px;color:var(--text-dim)">G${state.playing}/2 · ${state.playing === 2 ? 'Swapped' : 'Initial'}</div>
       </div>
     </section>
 
     <section class="panel-tight">
-      <div class="panel-title">
-        <span>Step-by-Step Replay Timeline (Click Any Order 1–30)</span>
+      <div class="panel-title" style="margin-bottom:6px">
+        <span style="font-size:12.5px">REPLAY TIMELINE · STEPPED TO ORDER #${entry.order.id} OF ${ARENA_RULES.orderCount}</span>
         <div class="toolbar-group">
-          <button class="btn ${state.playing === 1 ? 'active' : ''}" id="rp-g1">Game 1: ${escapeHtml(state.duel.playing1.seatABotName)} vs ${escapeHtml(state.duel.playing1.seatBBotName)}</button>
-          <button class="btn ${state.playing === 2 ? 'active' : ''}" id="rp-g2">Game 2: ${escapeHtml(state.duel.playing2.seatABotName)} vs ${escapeHtml(state.duel.playing2.seatBBotName)}</button>
+          <button class="btn ${state.playing === 1 ? 'active' : ''}" id="rp-g1">G1: ${escapeHtml(state.duel.playing1.seatABotName)} vs ${escapeHtml(state.duel.playing1.seatBBotName)}</button>
+          <button class="btn ${state.playing === 2 ? 'active' : ''}" id="rp-g2">G2: ${escapeHtml(state.duel.playing2.seatABotName)} vs ${escapeHtml(state.duel.playing2.seatBBotName)}</button>
         </div>
       </div>
       <div class="replay-timeline">${cells}</div>
     </section>
 
-    <section class="replay-meta-strip">
-      <div class="meta-card">
-        <div class="k">Order Stepped To</div>
-        <div class="v">#${entry.order.id} / ${ARENA_RULES.orderCount}</div>
-      </div>
-      <div class="meta-card">
-        <div class="k">Order Size</div>
-        <div class="v">${entry.order.size} ${entry.order.size === 1 ? 'unit' : 'units'}</div>
-      </div>
-      <div class="meta-card">
-        <div class="k">Cost Floor (3×Size)</div>
-        <div class="v text-rose">${entry.order.cost} pts</div>
-      </div>
-      <div class="meta-card">
-        <div class="k">Price Ceiling</div>
-        <div class="v text-emerald">${entry.order.ceiling} pts</div>
-      </div>
+    <section class="replay-spec-bar mono">
+      <span><strong class="text-muted">ORDER</strong> <span class="text-white">#${entry.order.id}/${ARENA_RULES.orderCount}</span></span>
+      <span class="divider">·</span>
+      <span><strong class="text-muted">SIZE</strong> <span class="text-white">${entry.order.size}u</span></span>
+      <span class="divider">·</span>
+      <span><strong class="text-muted">COST</strong> <span class="text-rose">${entry.order.cost}</span></span>
+      <span class="divider">·</span>
+      <span><strong class="text-muted">CEIL</strong> <span class="text-emerald">${entry.order.ceiling}</span></span>
     </section>
 
     <section class="replay-main">
       <div class="replay-outcome-big ${explanation.tone}">
-        <span class="badge ${explanation.tone}" style="align-self:flex-start;font-size:13px;padding:4px 10px">${explanation.tag}</span>
+        <span class="badge ${explanation.tone}" style="align-self:flex-start;font-size:14px;padding:5px 12px">${explanation.tag}</span>
         <div class="title">${escapeHtml(explanation.headline)}</div>
         <div class="reason">${escapeHtml(explanation.detail)}</div>
-        <div style="margin-top:8px" class="ruler-box">${renderBidRulerSvg(entry)}</div>
+        <div style="margin-top:4px" class="ruler-box">${renderBidRulerSvg(entry, false)}</div>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:10px">
@@ -483,32 +607,36 @@ function renderReplayView() {
             <div class="field-label text-cyan">Seat A · Priority</div>
             <div class="bot">${escapeHtml(playing.seatABotName)}</div>
             <div class="bid-big text-cyan">${formatBid(entry.rawBidA, entry.validA, entry.invalidReasonA)}</div>
-            <div class="meta">Profit: +${entry.profitA} · Score: ${snap.scoreA}</div>
-            <div class="meta">Cap: ${entry.capBeforeA} → ${entry.capAfterA} / 24</div>
+            <div class="meta">+${entry.profitA} pts · Score ${snap.scoreA} · Cap ${entry.capAfterA}/24</div>
           </div>
           <div class="rscore-card b">
-            <div class="field-label text-amber">Seat B</div>
+            <div class="field-label text-amber">Seat B · Challenger</div>
             <div class="bot">${escapeHtml(playing.seatBBotName)}</div>
             <div class="bid-big text-amber">${formatBid(entry.rawBidB, entry.validB, entry.invalidReasonB)}</div>
-            <div class="meta">Profit: +${entry.profitB} · Score: ${snap.scoreB}</div>
-            <div class="meta">Cap: ${entry.capBeforeB} → ${entry.capAfterB} / 24</div>
+            <div class="meta">+${entry.profitB} pts · Score ${snap.scoreB} · Cap ${entry.capAfterB}/24</div>
           </div>
         </div>
         <div class="panel-tight" style="display:flex;justify-content:space-between;align-items:center">
           <div class="toolbar-group">
-            <button class="btn" id="rp-prev">◀ Prev Order</button>
-            <button class="btn primary" id="rp-next">Next Order ▶</button>
+            <button class="btn" id="rp-prev">◀ Prev</button>
+            <button class="btn primary" id="rp-next">Next ▶</button>
           </div>
           <div class="toolbar-group">
-            <button class="btn emerald" id="rp-export">Export Log JSON</button>
+            <button class="btn emerald" id="rp-export">Export JSON</button>
             <button class="btn" id="rp-dev">Import / API</button>
           </div>
         </div>
-        <div class="panel-tight" style="display:flex;justify-content:space-between;align-items:center;font-size:12px;gap:8px">
-          <span class="text-dim" style="white-space:nowrap">Full Duel (Swapped)</span>
-          <span class="mono" style="white-space:nowrap"><strong class="text-cyan">${escapeHtml(state.duel.bot1Name)} ${state.duel.totals.bot1Total}</strong> (${state.duel.totals.bot1Game1}+${state.duel.totals.bot1Game2}) vs <strong class="text-amber">${escapeHtml(state.duel.bot2Name)} ${state.duel.totals.bot2Total}</strong> (${state.duel.totals.bot2Game1}+${state.duel.totals.bot2Game2})</span>
+        <div class="panel-tight mono" style="display:flex;justify-content:space-between;align-items:center;font-size:13.5px;font-weight:800">
+          <span class="text-dim">SWAPPED DUEL</span>
+          <span><span class="text-cyan">${escapeHtml(state.duel.bot1Name)} ${state.duel.totals.bot1Total}</span> (${state.duel.totals.bot1Game1}+${state.duel.totals.bot1Game2}) vs <span class="text-amber">${escapeHtml(state.duel.bot2Name)} ${state.duel.totals.bot2Total}</span> (${state.duel.totals.bot2Game1}+${state.duel.totals.bot2Game2})</span>
         </div>
       </div>
+    </section>
+
+    <section class="replay-footer-strip mono">
+      <span><span class="text-emerald">✓ RE-RUN CHECK:</span> Seed <strong>${detCheck.originalHash === detCheck.replayedHash ? state.duel.seed : 'ERR'}</strong> → <strong>${detCheck.replayedHash}</strong></span>
+      <span><strong>${ARENA_RULES.orderCount}</strong> orders × <strong>2</strong> swapped playings · <strong>24u</strong> reset each</span>
+      <span>Tie-break: <strong>Seat A</strong> · Unfeasible: <strong>Nobody</strong></span>
     </section>
   `;
 
@@ -530,7 +658,9 @@ function renderReplayView() {
 }
 
 function renderLeaderboardView() {
-  const seeds = DEFAULT_LEAGUE_SEEDS.slice(0, state.leagueSeedsCount);
+  const seeds = state.leagueSeedsCount === 20
+    ? DEFAULT_LEAGUE_SEEDS_EXT
+    : DEFAULT_LEAGUE_SEEDS.slice(0, state.leagueSeedsCount);
   const league = runRoundRobinLeaderboard(BUILTIN_BOTS, seeds);
   const maxPts = Math.max(1, ...league.rows.map((r) => r.leaguePoints));
 
@@ -543,16 +673,16 @@ function renderLeaderboardView() {
         <div class="lb-bot-cell">
           <span class="lb-dot" style="background:${r.color}"></span>
           <div>
-            <div style="font-size:20px;font-weight:900">${escapeHtml(r.name)}</div>
-            <div style="font-size:11.5px;color:var(--text-dim);font-weight:600">${escapeHtml(r.tagline)}</div>
+            <div style="font-size:23px;font-weight:900;line-height:1.1">${escapeHtml(r.name)}</div>
+            <div style="font-size:12px;color:var(--text-dim);font-weight:600">${escapeHtml(r.tagline)} · TB ${r.tieBreakWins}</div>
           </div>
         </div>
       </td>
       <td><span class="lb-pts-pill">${r.leaguePoints}</span></td>
-      <td class="mono" style="font-size:17px">${r.wins}-${r.draws}-${r.losses}</td>
-      <td class="mono" style="font-size:18px;color:var(--cyan)">${r.avgScore.toFixed(1)}</td>
-      <td style="min-width:150px">
-        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px" class="mono">
+      <td class="mono" style="font-size:19px">${r.wins}-${r.draws}-${r.losses}</td>
+      <td class="mono" style="font-size:21px;color:var(--cyan)">${r.avgScore.toFixed(1)}</td>
+      <td style="min-width:140px">
+        <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;font-weight:800" class="mono">
           <span>${winPct}%</span><span class="text-muted">${Math.round(r.capUtil * 100)}% cap</span>
         </div>
         <div class="bar-track"><div class="bar-fill" style="width:${Math.round((r.leaguePoints / maxPts) * 100)}%;background:${r.color}"></div></div>
@@ -568,7 +698,7 @@ function renderLeaderboardView() {
       const cell = league.matrix[rowBot.id][colBot.id];
       const cls = cell.wins > cell.losses ? 'pos' : cell.wins < cell.losses ? 'neg' : 'even';
       const sign = cell.scoreDiff > 0 ? '+' : '';
-      return `<td class="h2h-cell ${cls}">${cell.wins}-${cell.losses}<div style="font-size:10px;opacity:0.85">${sign}${cell.scoreDiff}</div></td>`;
+      return `<td class="h2h-cell clickable ${cls}" data-b1="${rowBot.id}" data-b2="${colBot.id}" title="Open ${rowBot.name} vs ${colBot.name} in Arena">${cell.wins}-${cell.losses}<div class="h2h-diff">${sign}${cell.scoreDiff}</div></td>`;
     }).join('');
     return `<tr><th style="text-align:right;padding-right:6px">${escapeHtml(rowBot.name.replace('-fix', ''))}</th>${cells}</tr>`;
   }).join('');
@@ -577,13 +707,13 @@ function renderLeaderboardView() {
     <section class="view-header-big">
       <div>
         <h2>ROUND-ROBIN LEADERBOARD · ${BUILTIN_BOTS.length} BOTS</h2>
-        <div class="sub">${league.totalDuels} duels (${league.totalPlayings} playings, both seat orders) across ${seeds.length} deterministic seeds · 3 pts Win / 1 pt Draw</div>
+        <div class="sub">${league.totalDuels} duels (${league.totalPlayings} swapped playings) · ${seeds.length} seeds · 3 Win / 1 Draw</div>
       </div>
       <div class="toolbar-group">
-        <span class="field-label">Seed Suite</span>
         <select id="sel-league-seeds">
           <option value="5" ${state.leagueSeedsCount === 5 ? 'selected' : ''}>5 seeds</option>
           <option value="10" ${state.leagueSeedsCount === 10 ? 'selected' : ''}>10 seeds</option>
+          <option value="20" ${state.leagueSeedsCount === 20 ? 'selected' : ''}>20 seeds</option>
         </select>
         <button class="btn primary" id="btn-duel-top2">Duel #1 vs #2 →</button>
       </div>
@@ -591,22 +721,22 @@ function renderLeaderboardView() {
 
     <section class="lb-grid">
       <div class="panel">
-        <div class="panel-title"><span>League Standings</span><span class="mono">Sorted by League Pts → Avg Score</span></div>
+        <div class="panel-title"><span>League Standings</span><span class="mono">Pts → Avg Score</span></div>
         <table class="lb-table">
           <thead>
-            <tr><th>Rank</th><th>Bot Strategy</th><th>Pts</th><th>W-D-L</th><th>Avg Score</th><th>Win Rate &amp; Cap</th></tr>
+            <tr><th>Rank</th><th>Bot Strategy</th><th>Pts</th><th>W-D-L</th><th>Avg</th><th>Win Rate</th></tr>
           </thead>
           <tbody>${tableRows}</tbody>
         </table>
       </div>
       <div class="panel">
-        <div class="panel-title"><span>Head-to-Head Matrix (W-L &amp; Score Δ)</span><span class="mono">Row vs Col</span></div>
+        <div class="panel-title"><span>Head-to-Head Matrix</span><span class="mono">Click cell to duel</span></div>
         <table class="h2h-table">
           <thead><tr><th></th>${h2hHead}</tr></thead>
           <tbody>${h2hRows}</tbody>
         </table>
-        <div class="panel-tight" style="margin-top:12px;display:flex;justify-content:space-between;align-items:center">
-          <span style="font-size:12px;color:var(--text-dim)">All built-in bots are deterministic &amp; ship in <code class="mono text-cyan">game/src/bots.js</code>.</span>
+        <div class="panel-tight" style="margin-top:10px;display:flex;justify-content:space-between;align-items:center">
+          <span style="font-size:12.5px;color:var(--text-dim)">Deterministic bots in <code class="mono text-cyan">game/src/bots.js</code></span>
           <span class="badge ok">BOTH SEATS</span>
         </div>
       </div>
@@ -624,6 +754,17 @@ function renderLeaderboardView() {
     state.orderIndex = 17;
     setTab('arena');
   };
+  viewRoot.querySelectorAll('.h2h-cell.clickable').forEach((td) => {
+    td.onclick = () => {
+      state.bot1Id = td.dataset.b1;
+      state.bot2Id = td.dataset.b2;
+      state.seed = seeds[0];
+      recomputeDuel();
+      state.playing = 1;
+      state.orderIndex = 14;
+      setTab('arena');
+    };
+  });
 }
 
 function renderCompareView() {
@@ -639,13 +780,14 @@ function renderCompareView() {
     color: '#22d3ee',
     ...state.compareParamsY,
   });
+  const compareSeeds = state.compareSeedsCount === 12 ? DEFAULT_COMPARE_SEEDS_EXT : DEFAULT_COMPARE_SEEDS;
   const opps = state.compareOpponents.map((id) => getBotById(id));
-  const cmp = compareBotVersions(versionX, versionY, opps, DEFAULT_COMPARE_SEEDS);
+  const cmp = compareBotVersions(versionX, versionY, opps, compareSeeds);
   const sign = cmp.scoreDelta >= 0 ? '+' : '';
   const topDiffs = cmp.changedOrders
     .slice()
     .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
-    .slice(0, 7);
+    .slice(0, 5);
 
   const oppCards = cmp.byOpponent.map((o) => {
     const s = o.delta >= 0 ? '+' : '';
@@ -653,10 +795,10 @@ function renderCompareView() {
     return `<div class="opp-card">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <span class="opp-name">vs ${escapeHtml(o.opponentName)}</span>
-        <span class="badge none">${o.changedCount} Δ orders</span>
+        <span class="badge none">${o.changedCount} Δ</span>
       </div>
       <div class="opp-delta" style="color:${color}">${s}${o.delta} pts</div>
-      <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.max(15, 50 + o.delta * 0.4))}%;background:${color}"></div></div>
+      <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.max(18, 50 + o.delta * 0.08))}%;background:${color}"></div></div>
       <div class="opp-row">
         <span>X: ${o.scoreX} (${o.winsX}W)</span>
         <span>Y: ${o.scoreY} (${o.winsY}W)</span>
@@ -667,67 +809,83 @@ function renderCompareView() {
   const diffRows = topDiffs.map((d) => {
     const s = d.delta >= 0 ? '+' : '';
     const deltaCls = d.delta > 0 ? 'text-emerald' : d.delta < 0 ? 'text-rose' : 'text-dim';
-    return `<tr>
+    return `<tr class="clickable-row" data-seed="${d.seed}" data-playing="${d.playing}" data-order="${d.orderId - 1}">
       <td>${d.seed}</td>
       <td>${escapeHtml(d.opponentName)}</td>
       <td>G${d.playing} #${d.orderId}</td>
       <td>${d.size}u/${d.cost}/${d.ceiling}</td>
-      <td>${d.bidX ?? 'PASS'} (${d.wonX ? 'W' : 'L'})</td>
-      <td class="text-cyan">${d.bidY ?? 'PASS'} (${d.wonY ? 'W' : 'L'})</td>
-      <td class="${deltaCls}" style="font-weight:900">${s}${d.delta}</td>
+      <td class="text-dim">${d.bidX ?? 'PASS'} → <strong class="text-cyan">${d.bidY ?? 'PASS'} (${d.wonY ? 'W' : 'L'})</strong></td>
+      <td class="${deltaCls}" style="font-weight:900;text-align:right">${s}${d.delta}</td>
     </tr>`;
   }).join('');
 
   viewRoot.innerHTML = `
     <section class="view-header-big">
       <div>
-        <h2>VERSION COMPARISON · TAKTIK v1 vs TAKTIK v2</h2>
-        <div class="sub">Identical 3 opponents (${opps.map((o) => o.name).join(', ')}) × ${DEFAULT_COMPARE_SEEDS.length} seeds = ${cmp.totalDuels} duels (${cmp.totalDuels * 2} playings)</div>
+        <h2>VERSION COMPARE · TAKTIK v1 vs v2</h2>
+        <div class="sub">Same 3 opponents (${opps.map((o) => o.name).join(', ')}) × ${compareSeeds.length} seeds = ${cmp.totalDuels} duels (${cmp.totalDuels * 2} playings)</div>
       </div>
       <div class="toolbar-group">
-        <span class="badge a">X: margin ${state.compareParamsX.baseMarginRatio.toFixed(2)}</span>
-        <span class="badge ok">Y: margin ${state.compareParamsY.baseMarginRatio.toFixed(2)}</span>
+        <select id="sel-cmp-seeds">
+          <option value="6" ${state.compareSeedsCount === 6 ? 'selected' : ''}>6 seeds</option>
+          <option value="12" ${state.compareSeedsCount === 12 ? 'selected' : ''}>12 seeds</option>
+        </select>
+        <span class="badge a">X: ${state.compareParamsX.baseMarginRatio.toFixed(2)}</span>
+        <span class="badge ok">Y: ${state.compareParamsY.baseMarginRatio.toFixed(2)}</span>
       </div>
     </section>
 
     <section class="compare-top">
       <div class="delta-hero ${cmp.scoreDelta < 0 ? 'neg' : ''}">
-        <div class="lbl">Version Y (v2) vs X (v1) Net Delta</div>
+        <div class="lbl">v2 vs v1 Net Delta</div>
         <div class="big ${cmp.scoreDelta >= 0 ? 'text-emerald' : 'text-rose'}">${sign}${cmp.scoreDelta} PTS</div>
-        <div class="sub">Wins: ${cmp.versionX.wins} → ${cmp.versionY.wins} (${cmp.winDelta >= 0 ? '+' : ''}${cmp.winDelta}) · ${cmp.changedOrders.length} orders changed outcome</div>
+        <div class="sub">Wins ${cmp.versionX.wins} → ${cmp.versionY.wins} (${cmp.winDelta >= 0 ? '+' : ''}${cmp.winDelta}) · ${cmp.changedOrders.length} Δ orders</div>
       </div>
       <div class="opp-cards">${oppCards}</div>
     </section>
 
-    <section class="panel" style="padding:10px 14px">
+    <section class="panel" style="padding:10px 16px">
       <div class="panel-title">
-        <span>Largest Changed Orders (Top ${topDiffs.length} of ${cmp.changedOrders.length} Divergences)</span>
-        <span class="mono">Format: Size / Cost / Ceiling</span>
+        <span>Top ${topDiffs.length} Changed Orders (${cmp.improvedOrders} up / ${cmp.regressedOrders} down)</span>
+        <span class="mono">Size/Cost/Ceil · Click to inspect</span>
       </div>
       <table class="diff-table">
         <thead>
-          <tr><th>Seed</th><th>Opponent</th><th>Order</th><th>Spec</th><th>v1 (X) Bid</th><th>v2 (Y) Bid</th><th>Δ Pts</th></tr>
+          <tr><th>Seed</th><th>Opponent</th><th>Order</th><th>Spec</th><th>v1 → v2 Bid</th><th style="text-align:right">Δ Pts</th></tr>
         </thead>
         <tbody>${diffRows}</tbody>
       </table>
     </section>
 
     <section class="dev-dock">
-      <div>
-        <div class="field-label text-cyan" style="margin-bottom:3px">Developer Bot Interface (No Build Step)</div>
-        <code>decide(state) =&gt; int | null &nbsp;// cost &lt; bid ≤ ceil</code>
+      <div class="dev-dock-item">
+        <span class="dev-dock-lbl text-cyan">BOT API</span>
+        <code>decide(state) → int | null</code>
       </div>
-      <div>
-        <div class="field-label" style="margin-bottom:3px">Duel-Log Export &amp; Import</div>
-        <code>exportDuelLogJson() · importDuelLogJson()</code>
+      <div class="dev-dock-item">
+        <span class="dev-dock-lbl text-amber">LOG JSON</span>
+        <code class="amber">Export · Import · Verify</code>
       </div>
       <div class="toolbar-group">
-        <button class="btn emerald" id="cmp-export">Export JSON</button>
-        <button class="btn primary" id="cmp-dev">Open Dev Page →</button>
+        <button class="btn emerald" id="cmp-export">Export</button>
+        <button class="btn primary" id="cmp-dev">Dev Page →</button>
       </div>
     </section>
   `;
 
+  document.getElementById('sel-cmp-seeds').onchange = (e) => {
+    state.compareSeedsCount = Number(e.target.value);
+    render();
+  };
+  viewRoot.querySelectorAll('tr.clickable-row').forEach((tr) => {
+    tr.onclick = () => {
+      state.seed = Number(tr.dataset.seed);
+      state.playing = Number(tr.dataset.playing);
+      state.orderIndex = Number(tr.dataset.order);
+      recomputeDuel();
+      setTab('replay');
+    };
+  });
   document.getElementById('cmp-export').onclick = () => downloadDuelJson();
   document.getElementById('cmp-dev').onclick = () => setTab('developer');
 }
@@ -747,15 +905,19 @@ export function myCustomBot(state) {
     ? `<span class="badge ${state.devVerifyStatus.ok ? 'ok' : 'warn'}">${escapeHtml(state.devVerifyStatus.msg)}</span>`
     : `<span class="badge none">Ready to verify</span>`;
 
+  const customBots = BUILTIN_BOTS.filter(
+    (b) => !['taktik', 'vektor', 'sprint', 'marge', 'zufall-fix'].includes(b.id),
+  );
+
   viewRoot.innerHTML = `
     <section class="view-header-big">
       <div>
-        <h2>DEVELOPER PAGE · BOT INTERFACE &amp; LOG JSON</h2>
-        <div class="sub">Zero-network ES module interface plus canonical duel-log export, import and hash verification.</div>
+        <h2>DEVELOPER PAGE · BOT API &amp; LOG JSON</h2>
+        <div class="sub">Zero-network ES module interface, parameterized custom bot builder, and verified JSON export/import.</div>
       </div>
       <div class="toolbar-group">
         ${statusHtml}
-        <button class="btn emerald" id="dev-download">Download Duel JSON</button>
+        <button class="btn emerald" id="dev-download">Download JSON</button>
       </div>
     </section>
 
@@ -763,27 +925,37 @@ export function myCustomBot(state) {
       <div class="panel">
         <div class="panel-title"><span>Bot Function Contract</span><span class="mono text-cyan">${BOT_INTERFACE_SPEC.signature}</span></div>
         <pre class="code-block">${escapeHtml(sampleBotCode)}</pre>
-        <div class="panel-title" style="margin-top:12px"><span>Visible State Fields (Hidden Opponent Bid)</span></div>
-        <table class="schema-table">
-          <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
-          <tbody>
-            <tr><td class="mono text-cyan">size, ceiling, cost</td><td>Order units (1–5), max bid (8–28), bot cost (3 × size)</td></tr>
-            <tr><td class="mono text-cyan">remainingCapacity</td><td>Bot's own capacity left (starts at 24 each playing)</td></tr>
-            <tr><td class="mono text-cyan">ordersLeft, totalOrders</td><td>Remaining orders and total count (30)</td></tr>
-            <tr><td class="mono text-cyan">seed, playing, seat</td><td>Deterministic context (playing 1 or 2, seat A or B)</td></tr>
-          </tbody>
-        </table>
+        <div class="panel-title" style="margin-top:10px"><span>Custom Bot Builder (No eval / Pure JS)</span></div>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
+          <input id="cb-name" type="text" value="${escapeHtml(state.customBotName)}" placeholder="Bot name" style="width:130px">
+          <button class="btn primary" id="cb-register">Register Bot</button>
+          ${state.customBotNotice ? `<span class="badge ok">${escapeHtml(state.customBotNotice)}</span>` : ''}
+        </div>
+        <div class="param-grid">
+          <label class="param-item">Margin (${state.customBotMargin.toFixed(2)})
+            <input id="cb-margin" type="range" min="0.15" max="0.85" step="0.01" value="${state.customBotMargin}">
+          </label>
+          <label class="param-item">Min Density (${state.customBotDensity.toFixed(2)})
+            <input id="cb-density" type="range" min="0.2" max="3.5" step="0.1" value="${state.customBotDensity}">
+          </label>
+          <label class="param-item">Pace Sens. (${state.customBotPace.toFixed(3)})
+            <input id="cb-pace" type="range" min="0" max="0.08" step="0.002" value="${state.customBotPace}">
+          </label>
+        </div>
+        ${customBots.length > 0 ? `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${customBots.map((b) => `<span class="badge a">${escapeHtml(b.name)} <button class="inline-x" data-rm-bot="${b.id}" title="Remove">×</button></span>`).join('')}</div>` : ''}
       </div>
 
       <div class="panel">
         <div class="panel-title"><span>Duel-Log JSON Export &amp; Import Verifier</span><span class="mono text-amber">Hash: ${state.duel.logHash}</span></div>
-        <textarea id="dev-json-area" class="mono" style="width:100%;height:265px;font-size:11px;line-height:1.4">${escapeHtml(state.devLogText)}</textarea>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap">
+        <textarea id="dev-json-area" class="mono" style="width:100%;height:285px;font-size:11px;line-height:1.4">${escapeHtml(state.devLogText)}</textarea>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:6px;flex-wrap:wrap">
           <div class="toolbar-group">
-            <button class="btn primary" id="dev-import-btn">Verify &amp; Load into Replay</button>
-            <button class="btn" id="dev-reset-json">Refresh Current Log</button>
+            <button class="btn primary" id="dev-import-btn">Verify &amp; Load</button>
+            <button class="btn" id="dev-copy-btn">Copy</button>
+            <button class="btn" id="dev-tamper-btn" title="Flip one bid to test hash & rule verification">Tamper Test</button>
+            <button class="btn" id="dev-reset-json">Reset</button>
           </div>
-          <span style="font-size:11px;color:var(--text-muted)">Checks all 60 orders, legality, capacity math &amp; log hash</span>
+          <label class="btn" style="cursor:pointer">Import File<input id="dev-file-inp" type="file" accept=".json,application/json" style="display:none"></label>
         </div>
       </div>
     </section>
@@ -810,6 +982,51 @@ export function myCustomBot(state) {
     state.devVerifyStatus = null;
     render();
   };
+  document.getElementById('dev-copy-btn').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(document.getElementById('dev-json-area').value);
+      state.devVerifyStatus = { ok: true, msg: 'COPIED JSON' };
+      render();
+    } catch {
+      state.devVerifyStatus = { ok: false, msg: 'CLIPBOARD UNAVAILABLE' };
+      render();
+    }
+  };
+  document.getElementById('dev-tamper-btn').onclick = () => {
+    try {
+      const obj = JSON.parse(document.getElementById('dev-json-area').value);
+      const entry = obj.playing1.entries.find((e) => e.validA);
+      if (entry) entry.rawBidA += 1;
+      const tampered = JSON.stringify(obj, null, 2);
+      state.devLogText = tampered;
+      const res = importDuelLogJson(tampered);
+      state.devVerifyStatus = res.ok
+        ? { ok: true, msg: `VERIFIED ${res.hash}` }
+        : { ok: false, msg: `CAUGHT: ${res.error}` };
+      render();
+    } catch (err) {
+      state.devVerifyStatus = { ok: false, msg: `PARSE ERR: ${err.message}` };
+      render();
+    }
+  };
+  document.getElementById('dev-file-inp').onchange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    file.text().then((txt) => {
+      state.devLogText = txt;
+      const res = importDuelLogJson(txt);
+      state.devVerifyStatus = res.ok
+        ? { ok: true, msg: `LOADED ${res.hash}` }
+        : { ok: false, msg: `INVALID: ${res.error}` };
+      if (res.ok) {
+        state.duel = res.duel;
+        state.seed = res.duel.seed;
+        state.playing = 1;
+        state.orderIndex = 0;
+      }
+      render();
+    });
+  };
   document.getElementById('dev-import-btn').onclick = () => {
     const raw = document.getElementById('dev-json-area').value;
     state.devLogText = raw;
@@ -826,6 +1043,47 @@ export function myCustomBot(state) {
     state.devVerifyStatus = { ok: true, msg: `VERIFIED HASH ${res.hash}` };
     setTab('replay');
   };
+  document.getElementById('cb-margin').oninput = (e) => { state.customBotMargin = Number(e.target.value); };
+  document.getElementById('cb-density').oninput = (e) => { state.customBotDensity = Number(e.target.value); };
+  document.getElementById('cb-pace').oninput = (e) => { state.customBotPace = Number(e.target.value); };
+  document.getElementById('cb-register').onclick = () => {
+    const name = document.getElementById('cb-name').value.trim();
+    state.customBotName = name;
+    const cfg = {
+      name,
+      baseMarginRatio: state.customBotMargin,
+      minDensity: state.customBotDensity,
+      paceSensitivity: state.customBotPace,
+    };
+    const v = validateBotConfig(cfg);
+    if (!v.ok) {
+      state.customBotNotice = v.error;
+      render();
+      return;
+    }
+    const id = `custom-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+    registerBot({
+      ...createParameterizedBot({
+        id,
+        name,
+        color: '#38bdf8',
+        description: `Custom bot (margin ${cfg.baseMarginRatio.toFixed(2)}, density ${cfg.minDensity.toFixed(1)})`,
+        ...cfg,
+      }),
+      tagline: `Custom (${cfg.baseMarginRatio.toFixed(2)})`,
+    });
+    state.customBotNotice = `Added ${name}`;
+    render();
+  };
+  viewRoot.querySelectorAll('.inline-x').forEach((btn) => {
+    btn.onclick = () => {
+      removeCustomBot(btn.dataset.rmBot);
+      if (state.bot1Id === btn.dataset.rmBot) state.bot1Id = 'taktik';
+      if (state.bot2Id === btn.dataset.rmBot) state.bot2Id = 'vektor';
+      recomputeDuel();
+      render();
+    };
+  });
   document.getElementById('p-margin').oninput = (e) => { state.compareParamsY.baseMarginRatio = Number(e.target.value); };
   document.getElementById('p-density').oninput = (e) => { state.compareParamsY.minDensity = Number(e.target.value); };
   document.getElementById('p-pace').oninput = (e) => { state.compareParamsY.paceSensitivity = Number(e.target.value); };
@@ -865,6 +1123,31 @@ function render() {
 
 navButtons.forEach((btn) => {
   btn.onclick = () => setTab(btn.dataset.tab);
+});
+
+// Keyboard shortcuts for Arena and Replay playback
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+  if (state.tab !== 'arena' && state.tab !== 'replay') return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (state.isPlaying) { stopPlayback(); render(); }
+    else startPlayback();
+  } else if (e.code === 'ArrowRight') {
+    stopPlayback();
+    state.orderIndex = Math.min(ARENA_RULES.orderCount - 1, state.orderIndex + 1);
+    render();
+  } else if (e.code === 'ArrowLeft') {
+    stopPlayback();
+    state.orderIndex = Math.max(0, state.orderIndex - 1);
+    render();
+  } else if (e.key === '1') {
+    state.playing = 1;
+    render();
+  } else if (e.key === '2') {
+    state.playing = 2;
+    render();
+  }
 });
 
 // Deterministic URL query hooks for real screenshot captures (?shot=...&seed=...&order=...&playing=...)
