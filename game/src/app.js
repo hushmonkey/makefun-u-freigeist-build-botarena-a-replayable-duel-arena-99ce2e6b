@@ -52,6 +52,7 @@ const state = {
   compareParamsX: { ...BOT_VERSION_PRESETS.taktikV1.params },
   compareParamsY: { ...BOT_VERSION_PRESETS.taktikV2.params },
   compareOpponents: ['sprint', 'marge', 'zufall-fix'],
+  compareDiffFilter: 'mixed',
   devLogText: '',
   devVerifyStatus: null,
   customBotName: 'Sentinel',
@@ -59,6 +60,7 @@ const state = {
   customBotDensity: 2.0,
   customBotPace: 0.018,
   customBotNotice: null,
+  copyLinkNotice: null,
 };
 
 function escapeHtml(str) {
@@ -135,15 +137,22 @@ function renderBidRulerSvg(entry, compact = false) {
       </g>`
     : '';
 
-  const feasibleFill = entry.order.feasible ? 'rgba(16,185,129,0.24)' : 'rgba(244,63,94,0.24)';
+  const feasibleFill = entry.order.feasible ? 'rgba(16,185,129,0.22)' : 'rgba(244,63,94,0.24)';
   const feasibleStroke = entry.order.feasible ? '#10b981' : '#f43f5e';
   const height = compact ? 84 : 88;
+  const winProfit = entry.winnerSeat === 'A' ? entry.profitA : entry.winnerSeat === 'B' ? entry.profitB : 0;
+  const winColor = entry.winnerSeat === 'A' ? '#22d3ee' : '#f59e0b';
+  const winSpan = entry.winnerSeat && entry.winningBid !== null
+    ? `<rect x="${minX}" y="35" width="${Math.max(4, xFor(entry.winningBid) - minX)}" height="16" rx="8" fill="${winColor}" opacity="0.32"/>
+       <text x="${(minX + xFor(entry.winningBid)) / 2}" y="47" text-anchor="middle" fill="#f8fafc" font-size="${compact ? 10 : 11}" font-weight="900" font-family="monospace">+${winProfit}</text>`
+    : '';
 
   return `<svg viewBox="0 0 ${width} 86" style="width:100%;height:${height}px;display:block">
     <rect x="${minX}" y="35" width="${maxX - minX}" height="16" rx="8" fill="${feasibleFill}" stroke="${feasibleStroke}" stroke-width="1.6"/>
+    ${winSpan}
     <text x="${minX}" y="47" text-anchor="end" dx="-6" fill="#cbd5e1" font-size="12" font-weight="800" font-family="monospace">${entry.order.cost}</text>
     <text x="${maxX}" y="47" text-anchor="start" dx="6" fill="#cbd5e1" font-size="12" font-weight="800" font-family="monospace">${entry.order.ceiling}</text>
-    ${entry.order.feasible ? '' : '<text x="200" y="47" text-anchor="middle" fill="#fda4af" font-size="11" font-weight="900" font-family="monospace">NO VALID BID (CEIL ≤ COST)</text>'}
+    ${entry.order.feasible ? '' : '<text x="200" y="47" text-anchor="middle" fill="#fda4af" font-size="11" font-weight="900" font-family="monospace">UNFEASIBLE (CEIL ≤ COST)</text>'}
     ${bidAMarker}
     ${bidBMarker}
   </svg>`;
@@ -258,7 +267,7 @@ function shortOutcomeTag(entry) {
     case 'only-valid-b':
       return '<span class="mini-tag only">ONLY</span>';
     case 'unfeasible-ceiling':
-      return '<span class="mini-tag unf">NO BID</span>';
+      return '<span class="mini-tag unf">UNFEAS</span>';
     case 'no-valid-bid':
       return '<span class="mini-tag none">PASS</span>';
     default:
@@ -266,7 +275,7 @@ function shortOutcomeTag(entry) {
   }
 }
 
-function renderArenaView() {
+export function renderArenaView() {
   const snap = getPlayingSnapshot(state.duel, state.playing, state.orderIndex);
   const { playing, entry, explanation } = snap;
   const winsA = snap.history.filter((e) => e.winnerSeat === 'A').length;
@@ -345,7 +354,7 @@ function renderArenaView() {
             <div class="lbl">Sealed Bid</div>
             <div class="val ${entry.winnerSeat === 'A' ? 'text-cyan' : ''}">${formatBid(entry.rawBidA, entry.validA, entry.invalidReasonA)}</div>
           </div>
-          ${entry.winnerSeat === 'A' ? `<span class="badge ok">WON +${entry.profitA}</span>` : `<span class="badge none">${entry.validA ? 'OUTBID' : 'NO BID'}</span>`}
+          ${entry.winnerSeat === 'A' ? `<span class="badge ok">WON +${entry.profitA} (${entry.winningBid}−${entry.order.cost})</span>` : `<span class="badge none">${entry.validA ? 'OUTBID' : 'NO BID'}</span>`}
         </div>
         <div class="cap-wrap">
           <div class="cap-header">
@@ -419,7 +428,7 @@ function renderArenaView() {
             <div class="lbl">Sealed Bid</div>
             <div class="val ${entry.winnerSeat === 'B' ? 'text-amber' : ''}">${formatBid(entry.rawBidB, entry.validB, entry.invalidReasonB)}</div>
           </div>
-          ${entry.winnerSeat === 'B' ? `<span class="badge ok">WON +${entry.profitB}</span>` : `<span class="badge none">${entry.validB ? 'OUTBID' : 'NO BID'}</span>`}
+          ${entry.winnerSeat === 'B' ? `<span class="badge ok">WON +${entry.profitB} (${entry.winningBid}−${entry.order.cost})</span>` : `<span class="badge none">${entry.validB ? 'OUTBID' : 'NO BID'}</span>`}
         </div>
         <div class="cap-wrap">
           <div class="cap-header">
@@ -438,8 +447,8 @@ function renderArenaView() {
     <section class="arena-bottom">
       <div class="panel">
         <div class="panel-title">
-          <span>Profit Trajectory (Game ${state.playing})</span>
-          <span class="mono text-cyan" style="white-space:nowrap">Duel: ${state.duel.totals.bot1Total}–${state.duel.totals.bot2Total} (G1 ${state.duel.playing1.scoreA}–${state.duel.playing1.scoreB} · G2 ${state.duel.playing2.scoreB}–${state.duel.playing2.scoreA})</span>
+          <span style="white-space:nowrap">Profit Trajectory · G${state.playing}</span>
+          <span class="mono duel-pill-summary">G1 ${state.duel.playing1.scoreA}–${state.duel.playing1.scoreB} · G2 ${state.duel.playing2.scoreB}–${state.duel.playing2.scoreA} · <strong class="text-cyan">FINAL ${state.duel.totals.bot1Total}–${state.duel.totals.bot2Total}</strong></span>
         </div>
         ${renderTrajectorySvg(playing, state.orderIndex)}
       </div>
@@ -536,7 +545,7 @@ function renderArenaView() {
   document.getElementById('btn-export-quick').onclick = () => downloadDuelJson();
 }
 
-function renderReplayView() {
+export function renderReplayView() {
   const snap = getPlayingSnapshot(state.duel, state.playing, state.orderIndex);
   const { playing, entry, explanation } = snap;
   const logCheck = verifyDuelLog(state.duel);
@@ -622,6 +631,7 @@ function renderReplayView() {
             <button class="btn primary" id="rp-next">Next ▶</button>
           </div>
           <div class="toolbar-group">
+            <button class="btn" id="rp-link">${state.copyLinkNotice ? '✓ Copied' : 'Copy Link'}</button>
             <button class="btn emerald" id="rp-export">Export JSON</button>
             <button class="btn" id="rp-dev">Import / API</button>
           </div>
@@ -634,9 +644,9 @@ function renderReplayView() {
     </section>
 
     <section class="replay-footer-strip mono">
-      <span><span class="text-emerald">✓ RE-RUN CHECK:</span> Seed <strong>${detCheck.originalHash === detCheck.replayedHash ? state.duel.seed : 'ERR'}</strong> → <strong>${detCheck.replayedHash}</strong></span>
+      <span><span class="text-emerald">✓ VERIFIED RE-RUN:</span> Seed <strong>${detCheck.originalHash === detCheck.replayedHash ? state.duel.seed : 'ERR'}</strong> → <strong class="text-amber">${detCheck.replayedHash}</strong></span>
       <span><strong>${ARENA_RULES.orderCount}</strong> orders × <strong>2</strong> swapped playings · <strong>24u</strong> reset each</span>
-      <span>Tie-break: <strong>Seat A</strong> · Unfeasible: <strong>Nobody</strong></span>
+      <span>Tie-break: <strong class="text-cyan">Seat A</strong> · Unfeasible: <strong>Nobody</strong></span>
     </section>
   `;
 
@@ -653,11 +663,19 @@ function renderReplayView() {
   document.getElementById('rp-g2').onclick = () => { state.playing = 2; render(); };
   document.getElementById('rp-prev').onclick = () => { state.orderIndex = Math.max(0, state.orderIndex - 1); render(); };
   document.getElementById('rp-next').onclick = () => { state.orderIndex = Math.min(ARENA_RULES.orderCount - 1, state.orderIndex + 1); render(); };
+  document.getElementById('rp-link').onclick = async () => {
+    const q = `?shot=replay&bot1=${encodeURIComponent(state.bot1Id)}&bot2=${encodeURIComponent(state.bot2Id)}&seed=${state.duel.seed}&playing=${state.playing}&order=${state.orderIndex + 1}`;
+    try { window.history.replaceState(null, '', q); } catch {}
+    try { await navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}${q}`); } catch {}
+    state.copyLinkNotice = true;
+    render();
+    setTimeout(() => { state.copyLinkNotice = null; if (state.tab === 'replay') render(); }, 1200);
+  };
   document.getElementById('rp-export').onclick = () => downloadDuelJson();
   document.getElementById('rp-dev').onclick = () => setTab('developer');
 }
 
-function renderLeaderboardView() {
+export function renderLeaderboardView() {
   const seeds = state.leagueSeedsCount === 20
     ? DEFAULT_LEAGUE_SEEDS_EXT
     : DEFAULT_LEAGUE_SEEDS.slice(0, state.leagueSeedsCount);
@@ -674,14 +692,14 @@ function renderLeaderboardView() {
           <span class="lb-dot" style="background:${r.color}"></span>
           <div>
             <div style="font-size:23px;font-weight:900;line-height:1.1">${escapeHtml(r.name)}</div>
-            <div style="font-size:12px;color:var(--text-dim);font-weight:600">${escapeHtml(r.tagline)} · TB ${r.tieBreakWins}</div>
+            <div style="font-size:12px;color:var(--text-dim);font-weight:600;white-space:nowrap">${escapeHtml(r.tagline)} · TB ${r.tieBreakWins}</div>
           </div>
         </div>
       </td>
       <td><span class="lb-pts-pill">${r.leaguePoints}</span></td>
-      <td class="mono" style="font-size:19px">${r.wins}-${r.draws}-${r.losses}</td>
-      <td class="mono" style="font-size:21px;color:var(--cyan)">${r.avgScore.toFixed(1)}</td>
-      <td style="min-width:140px">
+      <td class="mono" style="font-size:17px;white-space:nowrap">${r.wins}-${r.draws}-${r.losses}</td>
+      <td class="mono" style="font-size:20px;color:var(--cyan);white-space:nowrap">${r.avgScore.toFixed(1)}</td>
+      <td style="min-width:118px">
         <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px;font-weight:800" class="mono">
           <span>${winPct}%</span><span class="text-muted">${Math.round(r.capUtil * 100)}% cap</span>
         </div>
@@ -698,7 +716,7 @@ function renderLeaderboardView() {
       const cell = league.matrix[rowBot.id][colBot.id];
       const cls = cell.wins > cell.losses ? 'pos' : cell.wins < cell.losses ? 'neg' : 'even';
       const sign = cell.scoreDiff > 0 ? '+' : '';
-      return `<td class="h2h-cell clickable ${cls}" data-b1="${rowBot.id}" data-b2="${colBot.id}" title="Open ${rowBot.name} vs ${colBot.name} in Arena">${cell.wins}-${cell.losses}<div class="h2h-diff">${sign}${cell.scoreDiff}</div></td>`;
+      return `<td class="h2h-cell clickable ${cls}" data-b1="${rowBot.id}" data-b2="${colBot.id}" title="Open ${rowBot.name} vs ${colBot.name} in Arena (${cell.wins}W-${cell.draws}D-${cell.losses}L)">${cell.wins}-${cell.draws}-${cell.losses}<div class="h2h-diff">${sign}${cell.scoreDiff}</div></td>`;
     }).join('');
     return `<tr><th style="text-align:right;padding-right:6px">${escapeHtml(rowBot.name.replace('-fix', ''))}</th>${cells}</tr>`;
   }).join('');
@@ -724,13 +742,13 @@ function renderLeaderboardView() {
         <div class="panel-title"><span>League Standings</span><span class="mono">Pts → Avg Score</span></div>
         <table class="lb-table">
           <thead>
-            <tr><th>Rank</th><th>Bot Strategy</th><th>Pts</th><th>W-D-L</th><th>Avg</th><th>Win Rate</th></tr>
+            <tr><th>Rank</th><th>Bot Strategy</th><th>Pts</th><th>W-D-L</th><th>Avg Score</th><th>Win Rate</th></tr>
           </thead>
           <tbody>${tableRows}</tbody>
         </table>
       </div>
       <div class="panel">
-        <div class="panel-title"><span>Head-to-Head Matrix</span><span class="mono">Click cell to duel</span></div>
+        <div class="panel-title"><span>Head-to-Head Matrix (W-D-L)</span><span class="mono">Click cell to duel</span></div>
         <table class="h2h-table">
           <thead><tr><th></th>${h2hHead}</tr></thead>
           <tbody>${h2hRows}</tbody>
@@ -767,7 +785,7 @@ function renderLeaderboardView() {
   });
 }
 
-function renderCompareView() {
+export function renderCompareView() {
   const versionX = createParameterizedBot({
     id: 'taktik-v1',
     name: 'Taktik v1',
@@ -784,10 +802,19 @@ function renderCompareView() {
   const opps = state.compareOpponents.map((id) => getBotById(id));
   const cmp = compareBotVersions(versionX, versionY, opps, compareSeeds);
   const sign = cmp.scoreDelta >= 0 ? '+' : '';
-  const topDiffs = cmp.changedOrders
-    .slice()
-    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
-    .slice(0, 5);
+  const gainsSorted = cmp.changedOrders.filter((c) => c.delta > 0).sort((a, b) => b.delta - a.delta);
+  const lossesSorted = cmp.changedOrders.filter((c) => c.delta < 0).sort((a, b) => a.delta - b.delta);
+  let topDiffs;
+  if (state.compareDiffFilter === 'gains') {
+    topDiffs = gainsSorted.slice(0, 5);
+  } else if (state.compareDiffFilter === 'losses') {
+    topDiffs = lossesSorted.slice(0, 5);
+  } else {
+    topDiffs = [...gainsSorted.slice(0, 4), ...lossesSorted.slice(0, 1)];
+    if (topDiffs.length < 5) {
+      topDiffs = cmp.changedOrders.slice().sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta)).slice(0, 5);
+    }
+  }
 
   const oppCards = cmp.byOpponent.map((o) => {
     const s = o.delta >= 0 ? '+' : '';
@@ -809,12 +836,13 @@ function renderCompareView() {
   const diffRows = topDiffs.map((d) => {
     const s = d.delta >= 0 ? '+' : '';
     const deltaCls = d.delta > 0 ? 'text-emerald' : d.delta < 0 ? 'text-rose' : 'text-dim';
-    return `<tr class="clickable-row" data-seed="${d.seed}" data-playing="${d.playing}" data-order="${d.orderId - 1}">
+    const rowCls = d.delta < 0 ? 'clickable-row diff-neg-row' : 'clickable-row';
+    return `<tr class="${rowCls}" data-seed="${d.seed}" data-playing="${d.playing}" data-order="${d.orderId - 1}">
       <td>${d.seed}</td>
       <td>${escapeHtml(d.opponentName)}</td>
       <td>G${d.playing} #${d.orderId}</td>
       <td>${d.size}u/${d.cost}/${d.ceiling}</td>
-      <td class="text-dim">${d.bidX ?? 'PASS'} → <strong class="text-cyan">${d.bidY ?? 'PASS'} (${d.wonY ? 'W' : 'L'})</strong></td>
+      <td class="text-dim">${d.bidX ?? 'PASS'} → <strong class="${d.delta < 0 ? 'text-rose' : 'text-cyan'}">${d.bidY ?? 'PASS'} (${d.wonY ? 'W' : 'L'})</strong></td>
       <td class="${deltaCls}" style="font-weight:900;text-align:right">${s}${d.delta}</td>
     </tr>`;
   }).join('');
@@ -826,6 +854,11 @@ function renderCompareView() {
         <div class="sub">Same 3 opponents (${opps.map((o) => o.name).join(', ')}) × ${compareSeeds.length} seeds = ${cmp.totalDuels} duels (${cmp.totalDuels * 2} playings)</div>
       </div>
       <div class="toolbar-group">
+        <select id="sel-cmp-filter" title="Changed order view">
+          <option value="mixed" ${state.compareDiffFilter === 'mixed' ? 'selected' : ''}>Top Movers</option>
+          <option value="gains" ${state.compareDiffFilter === 'gains' ? 'selected' : ''}>Gains Only</option>
+          <option value="losses" ${state.compareDiffFilter === 'losses' ? 'selected' : ''}>Losses Only</option>
+        </select>
         <select id="sel-cmp-seeds">
           <option value="6" ${state.compareSeedsCount === 6 ? 'selected' : ''}>6 seeds</option>
           <option value="12" ${state.compareSeedsCount === 12 ? 'selected' : ''}>12 seeds</option>
@@ -837,7 +870,7 @@ function renderCompareView() {
 
     <section class="compare-top">
       <div class="delta-hero ${cmp.scoreDelta < 0 ? 'neg' : ''}">
-        <div class="lbl">v2 vs v1 Net Delta</div>
+        <div class="lbl">v2 (${state.compareParamsY.baseMarginRatio.toFixed(2)}) vs v1 (${state.compareParamsX.baseMarginRatio.toFixed(2)}) Net Delta</div>
         <div class="big ${cmp.scoreDelta >= 0 ? 'text-emerald' : 'text-rose'}">${sign}${cmp.scoreDelta} PTS</div>
         <div class="sub">Wins ${cmp.versionX.wins} → ${cmp.versionY.wins} (${cmp.winDelta >= 0 ? '+' : ''}${cmp.winDelta}) · ${cmp.changedOrders.length} Δ orders</div>
       </div>
@@ -846,8 +879,8 @@ function renderCompareView() {
 
     <section class="panel" style="padding:10px 16px">
       <div class="panel-title">
-        <span>Top ${topDiffs.length} Changed Orders (${cmp.improvedOrders} up / ${cmp.regressedOrders} down)</span>
-        <span class="mono">Size/Cost/Ceil · Click to inspect</span>
+        <span>${state.compareDiffFilter === 'mixed' ? 'Top 4 Gains + Worst Regression' : state.compareDiffFilter === 'gains' ? 'Top 5 Gains' : 'Top 5 Regressions'} (${cmp.improvedOrders} up / ${cmp.regressedOrders} down)</span>
+        <span class="mono">Size/Cost/Ceil · Click row to replay</span>
       </div>
       <table class="diff-table">
         <thead>
@@ -864,7 +897,7 @@ function renderCompareView() {
       </div>
       <div class="dev-dock-item">
         <span class="dev-dock-lbl text-amber">LOG JSON</span>
-        <code class="amber">Export · Import · Verify</code>
+        <code class="amber">Export · Import · Hash</code>
       </div>
       <div class="toolbar-group">
         <button class="btn emerald" id="cmp-export">Export</button>
@@ -873,6 +906,10 @@ function renderCompareView() {
     </section>
   `;
 
+  document.getElementById('sel-cmp-filter').onchange = (e) => {
+    state.compareDiffFilter = e.target.value;
+    render();
+  };
   document.getElementById('sel-cmp-seeds').onchange = (e) => {
     state.compareSeedsCount = Number(e.target.value);
     render();
@@ -890,7 +927,7 @@ function renderCompareView() {
   document.getElementById('cmp-dev').onclick = () => setTab('developer');
 }
 
-function renderDeveloperView() {
+export function renderDeveloperView() {
   const sampleBotCode = `// game/src/bots.js — pure JS bot contract (no network, no eval)
 export function myCustomBot(state) {
   if (state.remainingCapacity < state.size) return null;

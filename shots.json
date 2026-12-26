@@ -1,6 +1,6 @@
 [
   { "name": "1-arena.png", "query": "?shot=arena&bot1=taktik&bot2=vektor&seed=3682&playing=1&order=18" },
-  { "name": "2-replay.png", "query": "?shot=replay&bot1=taktik&bot2=vektor&seed=4203&playing=1&order=21" },
+  { "name": "2-replay.png", "query": "?shot=replay&bot1=taktik&bot2=vektor&seed=3682&playing=1&order=16" },
   { "name": "3-leaderboard.png", "query": "?shot=leaderboard" },
   { "name": "4-compare.png", "query": "?shot=compare" }
 ]

@@ -32,7 +32,7 @@ node serve.ts --port 8080
 # http://localhost:8080
 # Deterministic shot URLs:
 #   ?shot=arena&bot1=taktik&bot2=vektor&seed=3682&playing=1&order=18
-#   ?shot=replay&bot1=taktik&bot2=vektor&seed=4203&playing=1&order=21
+#   ?shot=replay&bot1=taktik&bot2=vektor&seed=3682&playing=1&order=16
 #   ?shot=leaderboard
 #   ?shot=compare
 #   ?shot=developer

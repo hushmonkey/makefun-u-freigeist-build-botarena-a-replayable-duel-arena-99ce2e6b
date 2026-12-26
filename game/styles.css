@@ -687,12 +687,14 @@ button.icon-btn {
 .tl-cell.win-b { background: rgba(245, 158, 11, 0.30); border-color: rgba(245, 158, 11, 0.78); color: #fef3c7; }
 .tl-cell.none { background: rgba(100, 116, 139, 0.16); color: var(--text-muted); }
 .tl-cell.active {
-  outline: 4px solid #ffffff;
+  outline: 3.5px solid #ffffff;
   outline-offset: 1px;
-  background: #0f172a;
-  color: #ffffff;
-  font-size: 14px;
-  transform: scale(1.06);
+  background: var(--cyan);
+  border-color: #ffffff;
+  color: #05131c;
+  font-size: 14.5px;
+  transform: scale(1.09);
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.72);
   z-index: 2;
 }
 
@@ -804,7 +806,7 @@ button.icon-btn {
 
 .lb-grid {
   display: grid;
-  grid-template-columns: 1.45fr 1fr;
+  grid-template-columns: 1.56fr 1fr;
   gap: 12px;
 }
 
@@ -819,14 +821,16 @@ button.icon-btn {
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--text-muted);
-  padding: 8px 10px;
+  padding: 8px 7px;
   border-bottom: 1.5px solid var(--border-strong);
+  white-space: nowrap;
 }
 .lb-table td {
-  padding: 18px 10px;
+  padding: 18px 7px;
   border-bottom: 1px solid var(--border);
   font-size: 17px;
   font-weight: 700;
+  white-space: nowrap;
 }
 .lb-rank {
   font-family: var(--font-mono);
@@ -882,13 +886,24 @@ button.icon-btn {
   padding: 4px 2px;
   white-space: nowrap;
 }
+.duel-pill-summary {
+  color: var(--text-dim);
+  white-space: nowrap;
+  font-size: 10.5px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+
 .h2h-cell {
   text-align: center;
-  padding: 17px 4px;
+  padding: 16px 3px;
   border-radius: 8px;
-  font-size: 16.5px;
+  font-size: 14px;
   font-weight: 900;
   border: 1px solid var(--border);
+  white-space: nowrap;
 }
 .h2h-cell.clickable { cursor: pointer; transition: transform 0.1s ease; }
 .h2h-cell.clickable:hover { transform: scale(1.04); filter: brightness(1.12); }
@@ -964,6 +979,8 @@ button.icon-btn {
 }
 .diff-table tr.clickable-row { cursor: pointer; }
 .diff-table tr.clickable-row:hover { background: rgba(34, 211, 238, 0.08); }
+.diff-table tr.diff-neg-row { background: rgba(244, 63, 94, 0.08); }
+.diff-table tr.diff-neg-row:hover { background: rgba(244, 63, 94, 0.15); }
 
 .dev-dock {
   display: grid;
