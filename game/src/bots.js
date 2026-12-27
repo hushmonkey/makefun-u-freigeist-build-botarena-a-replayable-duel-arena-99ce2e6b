@@ -22,6 +22,20 @@ export const BOT_INTERFACE_SPEC = Object.freeze({
   returnSemantics: 'integer bid to compete, or null to pass',
 });
 
+export function registerBot(botDef) {
+  if (!botDef || typeof botDef.id !== 'string' || typeof botDef.decide !== 'function') {
+    throw new Error('Bot must provide string id and decide(state) function');
+  }
+  const existing = BUILTIN_BOTS.findIndex((b) => b.id === botDef.id);
+  if (existing >= 0) BUILTIN_BOTS[existing] = botDef;
+  else BUILTIN_BOTS.push(botDef);
+  return BUILTIN_BOTS;
+}
+
+export function getBotById(id) {
+  return BUILTIN_BOTS.find((b) => b.id === id) ?? BUILTIN_BOTS[0];
+}
+
 function deterministicHash(seed, playing, orderId, seat) {
   let h = (Number(seed) ^ 0x9e3779b9) >>> 0;
   h = Math.imul(h ^ (playing * 37), 0x85ebca6b) >>> 0;
@@ -241,16 +255,6 @@ export function validateBotConfig(config) {
   return { ok: true, error: null };
 }
 
-export function registerBot(botDef) {
-  if (!botDef || typeof botDef.id !== 'string' || typeof botDef.decide !== 'function') {
-    throw new Error('Bot must provide string id and decide(state) function');
-  }
-  const existing = BUILTIN_BOTS.findIndex((b) => b.id === botDef.id);
-  if (existing >= 0) BUILTIN_BOTS[existing] = botDef;
-  else BUILTIN_BOTS.push(botDef);
-  return BUILTIN_BOTS;
-}
-
 export function removeCustomBot(id) {
   const coreIds = new Set(['taktik', 'vektor', 'sprint', 'marge', 'zufall-fix']);
   if (coreIds.has(id)) return false;
@@ -258,8 +262,4 @@ export function removeCustomBot(id) {
   if (idx < 0) return false;
   BUILTIN_BOTS.splice(idx, 1);
   return true;
-}
-
-export function getBotById(id) {
-  return BUILTIN_BOTS.find((b) => b.id === id) ?? BUILTIN_BOTS[0];
 }

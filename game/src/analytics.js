@@ -4,14 +4,7 @@
 import { ARENA_RULES, runDuel } from './engine.js';
 
 export const DEFAULT_LEAGUE_SEEDS = Object.freeze([101, 207, 313, 419, 521, 631, 743, 857, 967, 1087]);
-export const DEFAULT_LEAGUE_SEEDS_EXT = Object.freeze([
-  101, 207, 313, 419, 521, 631, 743, 857, 967, 1087,
-  1201, 1327, 1451, 1579, 1699, 1811, 1933, 2063, 2179, 2297,
-]);
 export const DEFAULT_COMPARE_SEEDS = Object.freeze([101, 207, 313, 419, 521, 631]);
-export const DEFAULT_COMPARE_SEEDS_EXT = Object.freeze([
-  101, 207, 313, 419, 521, 631, 743, 857, 967, 1087, 1201, 1327,
-]);
 
 export function runRoundRobinLeaderboard(bots, seeds = DEFAULT_LEAGUE_SEEDS) {
   const stats = new Map();
@@ -234,3 +227,11 @@ export function compareBotVersions(versionX, versionY, opponents, seeds = DEFAUL
     regressedOrders,
   };
 }
+
+export const DEFAULT_LEAGUE_SEEDS_EXT = Object.freeze([
+  101, 207, 313, 419, 521, 631, 743, 857, 967, 1087,
+  1201, 1327, 1451, 1579, 1699, 1811, 1933, 2063, 2179, 2297,
+]);
+export const DEFAULT_COMPARE_SEEDS_EXT = Object.freeze([
+  101, 207, 313, 419, 521, 631, 743, 857, 967, 1087, 1201, 1327,
+]);

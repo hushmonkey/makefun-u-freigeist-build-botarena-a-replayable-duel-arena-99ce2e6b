@@ -17,6 +17,15 @@ export function verifyDuelLog(duelLog) {
   if (!duelLog.playing1 || !duelLog.playing2) {
     return { ok: false, error: 'Missing playing1 or playing2 arrays.' };
   }
+  if (duelLog.playing1.playing !== 1 || duelLog.playing2.playing !== 2) {
+    return { ok: false, error: 'Expected playing1=1 and playing2=2.' };
+  }
+  if (
+    duelLog.playing1.seatABotId !== duelLog.playing2.seatBBotId ||
+    duelLog.playing1.seatBBotId !== duelLog.playing2.seatABotId
+  ) {
+    return { ok: false, error: 'Game 2 seats must be swapped relative to Game 1.' };
+  }
   const checkPlaying = (playing, label) => {
     if (!Array.isArray(playing.entries) || playing.entries.length !== ARENA_RULES.orderCount) {
       return `${label} must contain exactly ${ARENA_RULES.orderCount} orders.`;
@@ -27,7 +36,21 @@ export function verifyDuelLog(duelLog) {
     let scoreB = 0;
     for (let i = 0; i < playing.entries.length; i += 1) {
       const e = playing.entries[i];
-      const expected = resolveOrder(e.order, e.rawBidA, e.rawBidB, capA, capB);
+      const o = e?.order;
+      if (
+        !o ||
+        o.id !== i + 1 ||
+        !Number.isInteger(o.size) ||
+        o.size < ARENA_RULES.minSize ||
+        o.size > ARENA_RULES.maxSize ||
+        !Number.isInteger(o.ceiling) ||
+        o.ceiling < ARENA_RULES.minCeiling ||
+        o.ceiling > ARENA_RULES.maxCeiling ||
+        o.cost !== o.size * ARENA_RULES.costPerUnit
+      ) {
+        return `${label} order #${i + 1} has invalid order specification.`;
+      }
+      const expected = resolveOrder(o, e.rawBidA, e.rawBidB, capA, capB);
       if (
         expected.winnerSeat !== e.winnerSeat ||
         expected.profitA !== e.profitA ||
@@ -35,7 +58,7 @@ export function verifyDuelLog(duelLog) {
         expected.capAfterA !== e.capAfterA ||
         expected.capAfterB !== e.capAfterB
       ) {
-        return `${label} order #${e.order?.id ?? i + 1} fails rule verification.`;
+        return `${label} order #${o.id} fails rule verification.`;
       }
       capA = expected.capAfterA;
       capB = expected.capAfterB;
@@ -52,6 +75,14 @@ export function verifyDuelLog(duelLog) {
   if (err1) return { ok: false, error: err1 };
   const err2 = checkPlaying(duelLog.playing2, 'Game 2');
   if (err2) return { ok: false, error: err2 };
+
+  for (let i = 0; i < ARENA_RULES.orderCount; i += 1) {
+    const o1 = duelLog.playing1.entries[i].order;
+    const o2 = duelLog.playing2.entries[i].order;
+    if (o1.size !== o2.size || o1.ceiling !== o2.ceiling) {
+      return { ok: false, error: `Order #${i + 1} differs between Game 1 and Game 2.` };
+    }
+  }
 
   if (duelLog.totals) {
     const b1g1 = duelLog.playing1.scoreA;
