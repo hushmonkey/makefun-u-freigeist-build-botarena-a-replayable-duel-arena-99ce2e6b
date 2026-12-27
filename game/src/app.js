@@ -71,9 +71,33 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function getCompareBots() {
+  return {
+    versionX: createParameterizedBot({
+      id: 'taktik-v1',
+      name: 'Taktik v1',
+      color: '#94a3b8',
+      ...state.compareParamsX,
+    }),
+    versionY: createParameterizedBot({
+      id: 'taktik-v2',
+      name: 'Taktik v2',
+      color: '#22d3ee',
+      ...state.compareParamsY,
+    }),
+  };
+}
+
+function resolveBotById(id) {
+  const { versionX, versionY } = getCompareBots();
+  if (id === versionX.id) return versionX;
+  if (id === versionY.id) return versionY;
+  return getBotById(id);
+}
+
 function recomputeDuel() {
-  const b1 = getBotById(state.bot1Id);
-  const b2 = getBotById(state.bot2Id);
+  const b1 = resolveBotById(state.bot1Id);
+  const b2 = resolveBotById(state.bot2Id);
   state.duel = runDuel(b1, b2, state.seed);
   state.devLogText = exportDuelLogJson(state.duel);
 }
@@ -283,7 +307,7 @@ export function renderArenaView() {
   const recent = snap.history.slice(-6).reverse();
   const capUsedNowA = ARENA_RULES.startCapacity - snap.capA;
   const capUsedNowB = ARENA_RULES.startCapacity - snap.capB;
-  const counts = countRuleOutcomes(playing);
+  const counts = countRuleOutcomes({ entries: snap.history });
 
   const botOptions = (selectedId) =>
     BUILTIN_BOTS.map(
@@ -455,7 +479,7 @@ export function renderArenaView() {
       <div class="panel">
         <div class="panel-title">
           <span>Recent Order Ledger</span>
-          <span class="mono text-dim">Cap Used: ${capUsedNowA}u vs ${capUsedNowB}u · TB ${counts.tieBreak} · Unf ${counts.unfeasible}</span>
+          <span class="mono text-dim">As of #${entry.order.id}: Cap ${capUsedNowA}/${capUsedNowB}u · TB ${counts.tieBreak} · Unf ${counts.unfeasible}</span>
         </div>
         <table class="ticker-table">
           <thead>
@@ -551,10 +575,17 @@ export function renderReplayView() {
   const logCheck = verifyDuelLog(state.duel);
   const detCheck = verifyDuelDeterminism(
     state.duel,
-    getBotById(state.duel.bot1Id),
-    getBotById(state.duel.bot2Id),
+    resolveBotById(state.duel.bot1Id),
+    resolveBotById(state.duel.bot2Id),
   );
   const verifiedOk = logCheck.ok && detCheck.deterministic;
+  const ruleCheckText = entry.order.feasible
+    ? entry.winnerSeat === 'A'
+      ? `${entry.order.cost} < ${entry.rawBidA} ≤ ${entry.order.ceiling} ✓`
+      : entry.winnerSeat === 'B'
+        ? `${entry.order.cost} < ${entry.rawBidB} ≤ ${entry.order.ceiling} ✓`
+        : `VALID (${entry.order.cost + 1}–${entry.order.ceiling})`
+    : `CEIL ${entry.order.ceiling} ≤ COST ${entry.order.cost}`;
 
   const cells = playing.entries.map((e, i) => {
     const cls = e.winnerSeat === 'A' ? 'win-a' : e.winnerSeat === 'B' ? 'win-b' : 'none';
@@ -604,7 +635,10 @@ export function renderReplayView() {
 
     <section class="replay-main">
       <div class="replay-outcome-big ${explanation.tone}">
-        <span class="badge ${explanation.tone}" style="align-self:flex-start;font-size:14px;padding:5px 12px">${explanation.tag}</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <span class="badge ${explanation.tone}" style="font-size:14px;padding:5px 12px">${explanation.tag}</span>
+          <span class="mono ${entry.order.feasible ? 'text-emerald' : 'text-rose'}" style="font-size:12.5px;font-weight:900">${ruleCheckText}</span>
+        </div>
         <div class="title">${escapeHtml(explanation.headline)}</div>
         <div class="reason">${escapeHtml(explanation.detail)}</div>
         <div style="margin-top:4px" class="ruler-box">${renderBidRulerSvg(entry, false)}</div>
@@ -636,7 +670,7 @@ export function renderReplayView() {
             <button class="btn" id="rp-dev">Import / API</button>
           </div>
         </div>
-        <div class="panel-tight mono" style="display:flex;justify-content:space-between;align-items:center;font-size:13.5px;font-weight:800">
+        <div class="panel-tight mono" style="display:flex;justify-content:space-between;align-items:center;font-size:14.5px;font-weight:800">
           <span class="text-dim">SWAPPED DUEL</span>
           <span><span class="text-cyan">${escapeHtml(state.duel.bot1Name)} ${state.duel.totals.bot1Total}</span> (${state.duel.totals.bot1Game1}+${state.duel.totals.bot1Game2}) vs <span class="text-amber">${escapeHtml(state.duel.bot2Name)} ${state.duel.totals.bot2Total}</span> (${state.duel.totals.bot2Game1}+${state.duel.totals.bot2Game2})</span>
         </div>
@@ -721,6 +755,9 @@ export function renderLeaderboardView() {
     return `<tr><th style="text-align:right;padding-right:6px">${escapeHtml(rowBot.name.replace('-fix', ''))}</th>${cells}</tr>`;
   }).join('');
 
+  const totalTieBreaks = league.rows.reduce((sum, r) => sum + r.tieBreakWins, 0);
+  const topBot = league.rows[0];
+
   viewRoot.innerHTML = `
     <section class="view-header-big">
       <div>
@@ -759,6 +796,25 @@ export function renderLeaderboardView() {
         </div>
       </div>
     </section>
+
+    <section class="lb-summary-strip mono">
+      <div class="lb-sum-item">
+        <span class="k">Leader</span>
+        <span class="v text-amber">${escapeHtml(topBot.name)} · ${topBot.leaguePoints} pts (${Math.round(topBot.winRate * 100)}%)</span>
+      </div>
+      <div class="lb-sum-item">
+        <span class="k">Schedule</span>
+        <span class="v text-cyan">${league.totalDuels} duels · ${league.totalPlayings} playings</span>
+      </div>
+      <div class="lb-sum-item">
+        <span class="k">Seat A Tie-Breaks</span>
+        <span class="v">${totalTieBreaks} orders decided</span>
+      </div>
+      <div class="lb-sum-item">
+        <span class="k">Scoring</span>
+        <span class="v text-emerald">3 Win · 1 Draw · 0 Loss</span>
+      </div>
+    </section>
   `;
 
   document.getElementById('sel-league-seeds').onchange = (e) => {
@@ -786,18 +842,7 @@ export function renderLeaderboardView() {
 }
 
 export function renderCompareView() {
-  const versionX = createParameterizedBot({
-    id: 'taktik-v1',
-    name: 'Taktik v1',
-    color: '#94a3b8',
-    ...state.compareParamsX,
-  });
-  const versionY = createParameterizedBot({
-    id: 'taktik-v2',
-    name: 'Taktik v2',
-    color: '#22d3ee',
-    ...state.compareParamsY,
-  });
+  const { versionX, versionY } = getCompareBots();
   const compareSeeds = state.compareSeedsCount === 12 ? DEFAULT_COMPARE_SEEDS_EXT : DEFAULT_COMPARE_SEEDS;
   const opps = state.compareOpponents.map((id) => getBotById(id));
   const cmp = compareBotVersions(versionX, versionY, opps, compareSeeds);
@@ -837,12 +882,14 @@ export function renderCompareView() {
     const s = d.delta >= 0 ? '+' : '';
     const deltaCls = d.delta > 0 ? 'text-emerald' : d.delta < 0 ? 'text-rose' : 'text-dim';
     const rowCls = d.delta < 0 ? 'clickable-row diff-neg-row' : 'clickable-row';
-    return `<tr class="${rowCls}" data-seed="${d.seed}" data-playing="${d.playing}" data-order="${d.orderId - 1}">
+    const xLabel = d.bidX === null || d.bidX === undefined ? 'PASS' : `${d.bidX} (${d.wonX ? 'W' : 'L'})`;
+    const yLabel = d.bidY === null || d.bidY === undefined ? 'PASS' : `${d.bidY} (${d.wonY ? 'W' : 'L'})`;
+    return `<tr class="${rowCls}" data-seed="${d.seed}" data-opp="${escapeHtml(d.opponentId ?? '')}" data-playing="${d.playing}" data-order="${d.orderId - 1}">
       <td>${d.seed}</td>
       <td>${escapeHtml(d.opponentName)}</td>
       <td>G${d.playing} #${d.orderId}</td>
       <td>${d.size}u/${d.cost}/${d.ceiling}</td>
-      <td class="text-dim">${d.bidX ?? 'PASS'} → <strong class="${d.delta < 0 ? 'text-rose' : 'text-cyan'}">${d.bidY ?? 'PASS'} (${d.wonY ? 'W' : 'L'})</strong></td>
+      <td class="text-dim">${xLabel} → <strong class="${d.delta < 0 ? 'text-rose' : 'text-cyan'}">${yLabel}</strong></td>
       <td class="${deltaCls}" style="font-weight:900;text-align:right">${s}${d.delta}</td>
     </tr>`;
   }).join('');
@@ -892,11 +939,11 @@ export function renderCompareView() {
 
     <section class="dev-dock">
       <div class="dev-dock-item">
-        <span class="dev-dock-lbl text-cyan">BOT API</span>
+        <span class="dev-dock-lbl text-cyan">BOTS.JS</span>
         <code>decide(state) → int | null</code>
       </div>
       <div class="dev-dock-item">
-        <span class="dev-dock-lbl text-amber">LOG JSON</span>
+        <span class="dev-dock-lbl text-amber">REPLAY.JS</span>
         <code class="amber">Export · Import · Hash</code>
       </div>
       <div class="toolbar-group">
@@ -919,6 +966,10 @@ export function renderCompareView() {
       state.seed = Number(tr.dataset.seed);
       state.playing = Number(tr.dataset.playing);
       state.orderIndex = Number(tr.dataset.order);
+      if (tr.dataset.opp) {
+        state.bot1Id = versionY.id;
+        state.bot2Id = tr.dataset.opp;
+      }
       recomputeDuel();
       setTab('replay');
     };

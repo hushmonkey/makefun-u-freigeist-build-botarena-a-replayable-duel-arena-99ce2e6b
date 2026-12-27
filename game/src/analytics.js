@@ -121,7 +121,7 @@ export function runRoundRobinLeaderboard(bots, seeds = DEFAULT_LEAGUE_SEEDS) {
   };
 }
 
-export function diffDuelOrders(duelX, duelY, opponentName, seed) {
+export function diffDuelOrders(duelX, duelY, opponentName, seed, opponentId = null) {
   const changes = [];
   const inspect = (pX, pY, playingNum, isBotSeatA) => {
     for (let i = 0; i < pX.entries.length; i += 1) {
@@ -137,6 +137,7 @@ export function diffDuelOrders(duelX, duelY, opponentName, seed) {
       if (xWon !== yWon || xProfit !== yProfit) {
         changes.push({
           seed,
+          opponentId,
           opponentName,
           playing: playingNum,
           seat: isBotSeatA ? 'A' : 'B',
@@ -198,7 +199,7 @@ export function compareBotVersions(versionX, versionY, opponents, seeds = DEFAUL
       else if (duelY.winner === 'draw') drawsY += 1;
       else lossesY += 1;
 
-      const diffs = diffDuelOrders(duelX, duelY, opp.name, seed);
+      const diffs = diffDuelOrders(duelX, duelY, opp.name, seed, opp.id);
       oppChanged += diffs.length;
       changedOrders.push(...diffs);
     }
